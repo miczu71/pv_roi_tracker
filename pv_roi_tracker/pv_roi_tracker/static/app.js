@@ -840,8 +840,8 @@ function _purchaseCols(r) {
   let badge = '';
   if (peak != null) {
     if (r.tariff === 'G11') badge = _zoneBadge('Taryfa G11 (całodobowa) — pełne zużycie ujęte w pierwszej kolumnie; brak strefy poza szczytem', 'G11');
-    else if (r.tariff === 'G13') badge = _zoneBadge('Brak rozbicia stref — cały szczyt (przedpoł. i popoł.) łącznie', 'szczyt łącznie');
-    else badge = _zoneBadge('cały szczyt G12W', 'G12W');
+    else if (r.tariff !== 'G13' && r.month_key < '2026-11') badge = _zoneBadge('cały szczyt G12W', 'G12W');
+    else badge = _zoneBadge('Brak rozbicia stref — cały szczyt (przedpoł. i popoł.) łącznie', 'szczyt łącznie');
   }
   return { cols: [peak, null, offpeak], badge };
 }
@@ -1998,8 +1998,8 @@ async function submitOverride() {
 function _hpGridCols(m) {
   const h3 = m.hours_3zone || 0, eve = m.kwh_grid_evening || 0;
   let badge = '';
-  if (h3 === 0) badge = _zoneBadge('cały szczyt G12W', 'G12W');
-  else if (h3 < m.hours) badge = _zoneBadge('Miesiąc mieszany: przedpoł. zawiera też cały szczyt G12W', 'G12W+G13');
+  if (h3 === 0) badge = _zoneBadge('Taryfa bez podziału na przedpołudnie i popołudnie — cały szczyt w tej kolumnie', 'szczyt łącznie');
+  else if (h3 < m.hours) badge = _zoneBadge('Miesiąc mieszany: przedpoł. zawiera też cały szczyt wcześniejszej taryfy', 'mieszany');
   return { pre: m.kwh_grid_peak - eve, eve: h3 === 0 ? null : eve, off: m.kwh_grid_offpeak, badge };
 }
 

@@ -664,12 +664,12 @@ def _build_zones(zone_kwh, imported):
 
 def test_build_record_g13_zones_scaled_to_imported():
     rec = _build_zones({'peak': 0.0, 'offpeak': 0.0, 'morning_peak': 10.0,
-                        'evening_peak': 20.0, 'other': 70.0}, imported=200.0)
-    assert rec.purchased_kwh_zones == {'morning_peak': 20.0, 'evening_peak': 40.0, 'other': 140.0}
+                        'evening_peak': 20.0, 'other': 70.0}, imported=105.0)
+    assert rec.purchased_kwh_zones == {'morning_peak': 10.5, 'evening_peak': 21.0, 'other': 73.5}
 
 
 def test_build_record_mixed_month_zones_sum_exactly_to_imported():
-    rec = _build_zones({'peak': 1.0, 'offpeak': 1.0, 'morning_peak': 1.0}, imported=100.0)
+    rec = _build_zones({'peak': 33.0, 'offpeak': 33.0, 'morning_peak': 33.0}, imported=100.0)
     assert set(rec.purchased_kwh_zones) == {'peak', 'offpeak', 'morning_peak'}
     assert round(sum(rec.purchased_kwh_zones.values()), 3) == 100.0
 
@@ -684,3 +684,9 @@ def test_build_record_without_zone_data_has_no_zones(zone_kwh):
     rec = _build_zones(zone_kwh, imported=100.0)
     assert rec.purchased_kwh_zones is None
     assert rec.purchased_kwh_peak == pytest.approx(30.0)
+
+
+def test_measured_zones_rejects_partial_meters():
+    from pv_roi_tracker import live_reader
+    assert live_reader._measured_zones({'other': 100.0}, 300.0, '2026-12') is None
+    assert live_reader._measured_zones({'other': 98.0}, 100.0, '2026-12') == {'other': 100.0}

@@ -671,3 +671,21 @@ def test_patch_purchase_field_clears_zones(tmp_path):
     path.write_text('{"months": [{"year": 2026, "month": 11, "purchased_kwh_zones": {"other": 5}}]}')
     historic_store.patch_month_field(2026, 11, 'purchased_kwh', 9.0, path)
     assert historic_store._load_document(path)['months'][0]['purchased_kwh_zones'] is None
+
+
+def test_patch_other_field_keeps_zones(tmp_path):
+    from pv_roi_tracker import historic_store
+    path = tmp_path / 'historic.json'
+    path.write_text('{"months": [{"year": 2026, "month": 11, "purchased_kwh_zones": {"other": 5}}]}')
+    historic_store.patch_month_field(2026, 11, 'produced_kwh', 9.0, path)
+    assert historic_store._load_document(path)['months'][0]['purchased_kwh_zones'] == {'other': 5}
+
+
+def test_reconciled_zones_merges_two_zone_part_with_g13():
+    from types import SimpleNamespace
+    from pv_roi_tracker import historic_store
+    data = SimpleNamespace(year=2026, month=11, imported_kwh=200.0,
+                           imported_kwh_peak=30.0, imported_kwh_offpeak=70.0,
+                           imported_kwh_morning=15.0, imported_kwh_evening=25.0, imported_kwh_other=60.0)
+    assert historic_store._reconciled_zones(data, None) == {
+        'peak': 30.0, 'offpeak': 70.0, 'morning_peak': 15.0, 'evening_peak': 25.0, 'other': 60.0}

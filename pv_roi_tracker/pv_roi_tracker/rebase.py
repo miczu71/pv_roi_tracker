@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import balance, historic_store, roi
-from .models import MonthlyRecord
+from .models import MonthlyRecord, scale_zones
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +87,9 @@ def _merge_month(old: dict, new: MonthlyRecord) -> dict:
     new_dict = new.to_dict()
     for f in _MERGE_FIELDS:
         merged[f] = new_dict.get(f)
+    if merged.get('purchased_kwh_zones') is None and old.get('purchased_kwh_zones'):
+        # brak statystyk stref w przebudowie nie kasuje zapisanego podziału
+        merged['purchased_kwh_zones'] = scale_zones(old['purchased_kwh_zones'], new_dict.get('purchased_kwh'))
     if old.get('sc_pricing') == 'hourly_zone' and new_dict.get('sc_pricing') != 'hourly_zone':
         # chwilowy brak danych godzinowych nie degraduje wcześniejszej wyceny strefowej
         merged['self_consumed_savings_pln'] = old.get('self_consumed_savings_pln')

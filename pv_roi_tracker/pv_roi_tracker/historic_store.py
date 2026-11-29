@@ -294,6 +294,9 @@ def patch_month_field(
     return found
 
 
+THREE_ZONE_NAMES = ('morning_peak', 'evening_peak', 'other')
+
+
 def _reconciled_zones(data, record_zones: Optional[dict]) -> Optional[dict]:
     """`purchased_kwh_zones` po rekonsyliacji; None → UI pokazuje purchased_kwh_peak/offpeak."""
     total = data.imported_kwh
@@ -303,9 +306,15 @@ def _reconciled_zones(data, record_zones: Optional[dict]) -> Optional[dict]:
 
     from .tariff_invoice_check import G13_ZONES
     g13 = {z: getattr(data, f'imported_kwh_{k}', None) for k, z in G13_ZONES.items()}
-    if all(v is not None for v in g13.values()) and _adds_up(*g13.values()):
-        return g13
     peak, offpeak = data.imported_kwh_peak, data.imported_kwh_offpeak
+    if all(v is not None for v in g13.values()):
+        if _adds_up(*g13.values()):
+            return g13
+        # Miesiąc z częścią dwustrefową i częścią G13 (dwie faktury)
+        if peak is not None and offpeak is not None and _adds_up(peak, offpeak, *g13.values()):
+            return {'peak': peak, 'offpeak': offpeak, **g13}
+        logger.warning('Faktura %s-%s: strefy G13 %s nie sumują się do importu %s — '
+                       'podział z proporcji liczników', data.year, data.month, g13, total)
     if (peak is not None and _adds_up(peak, offpeak or 0.0)
             and not set(record_zones or ()) & set(g13)):
         return None
@@ -339,7 +348,13 @@ def reconcile_invoice(
         m['purchased_kwh']         = data.imported_kwh
         m['purchased_kwh_peak']    = peak
         m['purchased_kwh_offpeak'] = offpeak
-        m['purchased_kwh_zones']   = _reconciled_zones(data, m.get('purchased_kwh_zones'))
+        zones = _reconciled_zones(data, m.get('purchased_kwh_zones'))
+        m['purchased_kwh_zones']   = zones
+        if zones and set(zones) & set(THREE_ZONE_NAMES):
+            # CSV i arbitraż czytają szczyt/poza — mają się zgadzać z kolumnami stref
+            m['purchased_kwh_peak'] = round(sum(
+                zones.get(z, 0.0) for z in ('peak', 'morning_peak', 'evening_peak')), 3)
+            m['purchased_kwh_offpeak'] = round(zones.get('offpeak', 0.0) + zones.get('other', 0.0), 3)
         m['tariff']                = data.tariff
         m['exported_kwh']          = data.exported_kwh
         if data.blended_gross is not None:

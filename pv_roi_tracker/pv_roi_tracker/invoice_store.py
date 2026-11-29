@@ -465,7 +465,8 @@ def part_keys(stored: dict, month_key: str) -> list:
     return sorted(k for k in stored if k.startswith(f'{month_key}~cz~'))
 
 
-_KWH_FIELDS = ('imported_kwh', 'exported_kwh', 'imported_kwh_peak', 'imported_kwh_offpeak')
+_KWH_FIELDS = ('imported_kwh', 'exported_kwh', 'imported_kwh_peak', 'imported_kwh_offpeak',
+               'imported_kwh_morning', 'imported_kwh_evening', 'imported_kwh_other')
 
 
 def combined_kwh(stored: dict, month_key: str) -> dict:

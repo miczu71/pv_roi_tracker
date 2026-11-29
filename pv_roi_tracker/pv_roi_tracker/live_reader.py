@@ -681,6 +681,17 @@ def _zone_kwh_from(values: dict) -> dict:
     return out
 
 
+def _measured_zones(zone_kwh: Optional[dict], imported: Optional[float], ym: str) -> Optional[dict]:
+    """Podział importu na strefy; None, gdy liczniki stref pokrywają < 90% importu (brak któregoś
+    licznika) — skalowanie reszty udawałoby zmierzony podział."""
+    measured = sum(k for k in (zone_kwh or {}).values() if k and k > 0)
+    if imported and measured and measured < 0.9 * imported:
+        logger.warning('%s: liczniki stref %s dają %.1f z %.1f kWh importu — bez podziału na strefy',
+                       ym, zone_kwh, measured, imported)
+        return None
+    return scale_zones(zone_kwh, imported)
+
+
 def _weighted_zone_price(zone_kwh: Optional[dict], zone_prices: Optional[dict]) -> Optional[float]:
     """Średnia ważona cena brutto Σ(kWh strefy × cena strefy)/Σ kWh; None, gdy brak danych albo
     `zone_prices` nie pokrywa którejś niezerowej strefy (wtedy wołający liczy po staremu: peak/offpeak)."""
@@ -878,7 +889,7 @@ def _build_record(
         purchased_kwh=purchased,
         purchased_kwh_peak=purchased_kwh_peak,
         purchased_kwh_offpeak=purchased_kwh_offpeak,
-        purchased_kwh_zones=scale_zones(zone_kwh, imported),
+        purchased_kwh_zones=_measured_zones(zone_kwh, imported, f'{year}-{month:02d}'),
         exported_kwh=exported,
         self_consumed_kwh=self_consumed_kwh,
         buy_price_pln_kwh=buy_price,
