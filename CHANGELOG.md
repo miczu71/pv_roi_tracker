@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.62.0] — 2026-11-29
+
+### Dodane
+- Historia miesięczna: zakup w trzech kolumnach — „Szczyt przedpoł.”, „Szczyt popoł.”, „Poza szczytem” (taryfa G13),
+  zamiast „Zakup szczyt / Zakup poza”. Starsze miesiące mają cały szczyt w pierwszej kolumnie (etykieta G12W),
+  miesiąc mieszany ma etykietę G12W+G13.
+- Zakładka Pompa ciepła: pobór z sieci w tabeli i na wykresie w tych samych trzech strefach.
+- API `/api/data`: `records[].purchased_kwh_zones`; pompa ciepła: `kwh_grid_evening`, `hours_3zone`.
+
+### Zmienione
+- Rekonsyliacja faktur zapisuje podział na strefy (także z dwóch faktur w jednym miesiącu); `purchased_kwh_peak/offpeak`
+  są wtedy zgodne ze strefami.
+- Gdy liczniki stref pokrywają mniej niż 90% importu, podział na strefy nie jest zapisywany (ostrzeżenie w logu).
+
+Bez zmian: eksport CSV (kolumny), wykres „szczyt vs poza” na stronie głównej, tabela magazynu.
+
 ## [0.61.1] — 2026-11-25
 
 ### Naprawiono
