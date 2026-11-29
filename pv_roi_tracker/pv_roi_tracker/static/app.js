@@ -821,8 +821,8 @@ const _ZONE_LABELS = { peak: 'szczyt G12W', offpeak: 'poza szczytem G12W',
   morning_peak: 'szczyt przedpoł. G13', evening_peak: 'szczyt popoł. G13', other: 'pozostałe G13' };
 const _G13_ZONE_KEYS = ['morning_peak', 'evening_peak', 'other'];
 
-function _zoneBadge(cls, title, label) {
-  return ' <span class="badge ' + cls + '" title="' + title + '">' + label + '</span>';
+function _zoneBadge(title, label) {
+  return ' <span class="badge badge-g11" title="' + title + '">' + label + '</span>';
 }
 
 /* Zakup z rekordu w 3 kolumnach [szczyt przedpoł., szczyt popoł., poza szczytem] (kWh | null) + badge
@@ -834,14 +834,14 @@ function _purchaseCols(r) {
     const mixed = z.peak != null || z.offpeak != null;
     const title = Object.keys(z).map(k => (_ZONE_LABELS[k] || k) + ': ' + kwh(z[k])).join('; ');
     return { cols: [v('peak') + v('morning_peak'), v('evening_peak'), v('offpeak') + v('other')],
-             badge: mixed ? _zoneBadge('badge-g11', title, 'G12W+G13') : '' };
+             badge: mixed ? _zoneBadge(title, 'G12W+G13') : '' };
   }
   const peak = r.purchased_kwh_peak, offpeak = r.purchased_kwh_offpeak;
   let badge = '';
   if (peak != null) {
-    if (r.tariff === 'G11') badge = _zoneBadge('badge-g11', 'Taryfa G11 (całodobowa) — pełne zużycie ujęte w pierwszej kolumnie; brak strefy poza szczytem', 'G11');
-    else if (r.tariff === 'G13') badge = _zoneBadge('badge-g11', 'Brak rozbicia stref — cały szczyt (przedpoł. i popoł.) łącznie', 'szczyt łącznie');
-    else badge = _zoneBadge('badge-g11', 'cały szczyt G12W', 'G12W');
+    if (r.tariff === 'G11') badge = _zoneBadge('Taryfa G11 (całodobowa) — pełne zużycie ujęte w pierwszej kolumnie; brak strefy poza szczytem', 'G11');
+    else if (r.tariff === 'G13') badge = _zoneBadge('Brak rozbicia stref — cały szczyt (przedpoł. i popoł.) łącznie', 'szczyt łącznie');
+    else badge = _zoneBadge('cały szczyt G12W', 'G12W');
   }
   return { cols: [peak, null, offpeak], badge };
 }
@@ -901,7 +901,7 @@ function renderHistTable(records, monthClosed, invoices) {
     const t = yearTotals[y];
     const suff = t.consumed > 0 ? pct(t.sc / t.consumed * 100) : '—';
     const g11YearBadge = t.g11_count > 0
-      ? _zoneBadge('badge-g11', 'Zawiera ' + t.g11_count + ' mies. taryfy G11 (całodobowa) — suma pierwszej kolumny obejmuje pełne zużycie tych miesięcy', 'G11')
+      ? _zoneBadge('Zawiera ' + t.g11_count + ' mies. taryfy G11 (całodobowa) — suma pierwszej kolumny obejmuje pełne zużycie tych miesięcy', 'G11')
       : '';
     const buyCells = t.buy_kwh.map((v, i) =>
       '<td>' + (t.buy_count[i] > 0 ? kwh(v) + (i === 0 ? g11YearBadge : '') : '—') + '</td>').join('');
@@ -1998,8 +1998,8 @@ async function submitOverride() {
 function _hpGridCols(m) {
   const h3 = m.hours_3zone || 0, eve = m.kwh_grid_evening || 0;
   let badge = '';
-  if (h3 === 0) badge = _zoneBadge('badge-g11', 'cały szczyt G12W', 'G12W');
-  else if (h3 < m.hours) badge = _zoneBadge('badge-g11', 'Miesiąc mieszany: przedpoł. zawiera też cały szczyt G12W', 'G12W+G13');
+  if (h3 === 0) badge = _zoneBadge('cały szczyt G12W', 'G12W');
+  else if (h3 < m.hours) badge = _zoneBadge('Miesiąc mieszany: przedpoł. zawiera też cały szczyt G12W', 'G12W+G13');
   return { pre: m.kwh_grid_peak - eve, eve: h3 === 0 ? null : eve, off: m.kwh_grid_offpeak, badge };
 }
 
@@ -2045,15 +2045,16 @@ function renderHeatpumpTab(hp, enabled) {
 
   const months = hp.months || [];
   const labels = months.map(m => m.ym);
+  const grid = months.map(_hpGridCols);
   if (_hpMonthlyChart) _hpMonthlyChart.destroy();
   _hpMonthlyChart = new Chart(document.getElementById('hpMonthlyChart'), {
     type: 'bar',
     data: { labels, datasets: [
       { label: 'PV', data: months.map(m => m.kwh_pv), backgroundColor: 'rgba(234,179,8,0.85)', stack: 'k' },
       { label: 'Bateria', data: months.map(m => m.kwh_batt), backgroundColor: 'rgba(22,163,74,0.80)', stack: 'k' },
-      { label: 'Sieć przedpoł.', data: months.map(m => _hpGridCols(m).pre), backgroundColor: 'rgba(220,38,38,0.75)', stack: 'k' },
-      { label: 'Sieć popoł.', data: months.map(m => _hpGridCols(m).eve), backgroundColor: 'rgba(234,88,12,0.75)', stack: 'k' },
-      { label: 'Sieć poza', data: months.map(m => _hpGridCols(m).off), backgroundColor: 'rgba(220,38,38,0.35)', stack: 'k' },
+      { label: 'Sieć przedpoł.', data: grid.map(g => g.pre), backgroundColor: 'rgba(220,38,38,0.75)', stack: 'k' },
+      { label: 'Sieć popoł.', data: grid.map(g => g.eve), backgroundColor: 'rgba(234,88,12,0.75)', stack: 'k' },
+      { label: 'Sieć poza', data: grid.map(g => g.off), backgroundColor: 'rgba(220,38,38,0.35)', stack: 'k' },
       { label: 'Koszt got. (zł)', data: months.map(m => m.cash_pln), type: 'line', yAxisID: 'y1',
         borderColor: '#1f2937', backgroundColor: 'transparent', borderWidth: 2, pointRadius: 2 },
     ]},

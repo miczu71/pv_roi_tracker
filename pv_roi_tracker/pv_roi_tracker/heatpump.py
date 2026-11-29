@@ -34,9 +34,10 @@ from datetime import date, datetime
 from typing import Optional
 
 from .battery_sim import is_peak
+from .tariff_invoice_check import G13_ZONES
 
 _SEASON_START_MONTH = 9  # wrzesień — początek sezonu grzewczego
-_THREE_ZONE_NAMES = ('morning_peak', 'evening_peak', 'other')  # strefy G13
+_THREE_ZONE_NAMES = tuple(G13_ZONES.values())
 
 
 # ── Klucze godzinowe 'YYYY-MM-DDTHH' ──────────────────────────────────────────

@@ -301,8 +301,8 @@ def _reconciled_zones(data, record_zones: Optional[dict]) -> Optional[dict]:
     def _adds_up(*parts) -> bool:
         return total is not None and abs(sum(parts) - total) <= 0.5
 
-    g13 = {z: getattr(data, f'imported_kwh_{k}', None)
-           for z, k in (('morning_peak', 'morning'), ('evening_peak', 'evening'), ('other', 'other'))}
+    from .tariff_invoice_check import G13_ZONES
+    g13 = {z: getattr(data, f'imported_kwh_{k}', None) for k, z in G13_ZONES.items()}
     if all(v is not None for v in g13.values()) and _adds_up(*g13.values()):
         return g13
     peak, offpeak = data.imported_kwh_peak, data.imported_kwh_offpeak
