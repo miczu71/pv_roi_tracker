@@ -410,3 +410,40 @@ def test_grid_price_wlasny_is_peak_fn():
     assert grid_price_for_hour(mon, 14, rates, is_peak_fn=lambda dt: True) == 1.2
     assert grid_price_for_hour(mon, 7, rates, is_peak_fn=lambda dt: False) == 0.6
     assert grid_price_for_hour(mon, 7, rates, is_peak_fn=None) == 1.2
+
+
+# ── strefy G13: kwh_grid_evening / hours_3zone ───────────────────────────────
+
+def _grid_hour():
+    return {'imported': 2.0, 'hp_kwh': 2.0, 'heat_h': 1.0, 't_out': 0.0}
+
+
+def _zone_payload(zone_fn):
+    # 2026-12-01 (wtorek): 07 przedpołudnie, 18 popołudnie, 23 pozostałe
+    hours = {f'2026-12-01T{h}': _grid_hour() for h in ('07', '18', '23')}
+    zones = {7: 'morning_peak', 18: 'evening_peak', 23: 'other'}
+    return compute(hours, {'2026-12': (1.2, 0.6)}, {}, today=date(2026, 12, 2),
+                   is_peak_fn=lambda dt: zones[dt.hour] != 'other', zone_fn=zone_fn)
+
+
+def test_compute_g13_evening_hour_goes_to_grid_evening():
+    zones = {7: 'morning_peak', 18: 'evening_peak', 23: 'other'}
+    with_zones = _zone_payload(lambda dt: zones[dt.hour])['months'][0]
+    without = _zone_payload(None)['months'][0]
+    assert with_zones['kwh_grid_evening'] == 2.0
+    assert with_zones['hours_3zone'] == 3
+    assert with_zones['kwh_grid_peak'] == without['kwh_grid_peak'] == 4.0
+    assert with_zones['cash_pln'] == without['cash_pln']
+    assert without['kwh_grid_evening'] == 0.0
+    assert without['hours_3zone'] == 0
+
+
+def test_compute_two_zone_names_are_not_three_zone():
+    m = _zone_payload(lambda dt: None)['months'][0]
+    assert m['kwh_grid_evening'] == 0.0 and m['hours_3zone'] == 0
+
+
+def test_run_hours_marks_evening_zone():
+    rows = run_hours({'2026-12-01T18': _grid_hour()}, {}, {}, zone_fn=lambda dt: 'evening_peak')
+    assert rows[0]['hp_grid_evening'] == pytest.approx(2.0)
+    assert rows[0]['three_zone'] is True

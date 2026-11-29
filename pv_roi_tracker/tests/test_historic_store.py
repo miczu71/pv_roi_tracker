@@ -590,3 +590,84 @@ def test_reconcile_invoice_non_hourly_keeps_old_formula(store, tag):
     assert historic_store.reconcile_invoice(_invoice(exported=200.0), store)
     m = historic_store.load(store)[0]
     assert m.self_consumed_savings_pln == pytest.approx(200.0 * 0.9)
+
+
+# ── reconcile_invoice: purchased_kwh_zones ───────────────────────────────────
+
+def _zones_rec(zones):
+    r = _rec(2026, 3, produced=400.0, exported=100.0)
+    r.purchased_kwh = 200.0
+    r.purchased_kwh_peak, r.purchased_kwh_offpeak = 60.0, 140.0
+    r.purchased_kwh_zones = zones
+    return r
+
+
+def _reconciled_zones(store, zones, **inv_fields):
+    historic_store.save([_zones_rec(zones)], store)
+    inv = _invoice(imported=100.0)
+    for k, v in inv_fields.items():
+        setattr(inv, k, v)
+    assert historic_store.reconcile_invoice(inv, store)
+    return historic_store.load(store)[0].purchased_kwh_zones
+
+
+_G13_REC = {'morning_peak': 20.0, 'evening_peak': 40.0, 'other': 140.0}
+
+
+def test_reconcile_zones_from_g13_invoice(store):
+    zones = _reconciled_zones(store, _G13_REC, imported_kwh_morning=15.0,
+                              imported_kwh_evening=25.0, imported_kwh_other=60.2)
+    assert zones == {'morning_peak': 15.0, 'evening_peak': 25.0, 'other': 60.2}
+
+
+@pytest.mark.parametrize('peak,offpeak', [(30.0, 70.0), (100.0, None)])
+def test_reconcile_zones_cleared_for_two_zone_invoice(store, peak, offpeak):
+    assert _reconciled_zones(store, {'peak': 60.0, 'offpeak': 140.0},
+                             imported_kwh_peak=peak, imported_kwh_offpeak=offpeak) is None
+
+
+@pytest.mark.parametrize('inv_fields', [
+    {},
+    {'imported_kwh_peak': 8.0, 'imported_kwh_offpeak': 20.0},
+    {'imported_kwh_morning': 1.0, 'imported_kwh_evening': 2.0, 'imported_kwh_other': 3.0},
+])
+def test_reconcile_zones_rescaled_for_partial_invoice_data(store, inv_fields):
+    zones = _reconciled_zones(store, _G13_REC, **inv_fields)
+    assert zones == {'morning_peak': 10.0, 'evening_peak': 20.0, 'other': 70.0}
+
+
+def test_reconcile_zones_two_zone_invoice_with_g13_record_rescales(store):
+    zones = _reconciled_zones(store, _G13_REC, imported_kwh_peak=30.0, imported_kwh_offpeak=70.0)
+    assert zones == {'morning_peak': 10.0, 'evening_peak': 20.0, 'other': 70.0}
+
+
+def test_reconcile_zones_none_when_record_has_none(store):
+    assert _reconciled_zones(store, None) is None
+
+
+def test_revert_snapshot_restores_zones(store):
+    historic_store.save([_zones_rec(_G13_REC)], store)
+    snap = historic_store.snapshot_month(2026, 3, store)
+    assert historic_store.reconcile_invoice(_invoice(imported=100.0), store)
+    assert historic_store.restore_month(2026, 3, snap, store)
+    assert historic_store.load(store)[0].purchased_kwh_zones == _G13_REC
+
+
+def test_revert_old_snapshot_without_zones_field_drops_zones(store):
+    """Snapshot sprzed 0.62: po przywróceniu nie mogą zostać strefy przeskalowane do faktury."""
+    historic_store.save([_zones_rec(_G13_REC)], store)
+    snap = historic_store.snapshot_month(2026, 3, store)
+    del snap['purchased_kwh_zones']
+    assert historic_store.reconcile_invoice(_invoice(imported=100.0), store)
+    assert historic_store.restore_month(2026, 3, snap, store)
+    m = historic_store.load(store)[0]
+    assert m.purchased_kwh_zones is None
+    assert m.purchased_kwh == 200.0
+
+
+def test_patch_purchase_field_clears_zones(tmp_path):
+    from pv_roi_tracker import historic_store
+    path = tmp_path / 'historic.json'
+    path.write_text('{"months": [{"year": 2026, "month": 11, "purchased_kwh_zones": {"other": 5}}]}')
+    historic_store.patch_month_field(2026, 11, 'purchased_kwh', 9.0, path)
+    assert historic_store._load_document(path)['months'][0]['purchased_kwh_zones'] is None

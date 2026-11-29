@@ -3,6 +3,23 @@ from dataclasses import dataclass, asdict, field
 from typing import Optional
 
 
+def scale_zones(zones: Optional[dict], total: Optional[float]) -> Optional[dict]:
+    """`{strefa: kWh}` tylko z niezerowych stref; przy `total` przeskalowane tak, by suma == total
+    (reszta z zaokrągleń trafia do największej strefy). Bez danych → None."""
+    used = {z: float(k) for z, k in (zones or {}).items() if k and k > 0}
+    if not used:
+        return None
+    if total is None:
+        return {z: round(k, 3) for z, k in used.items()}
+    if total <= 0:
+        return None
+    ratio = total / sum(used.values())
+    out = {z: round(k * ratio, 3) for z, k in used.items()}
+    largest = max(out, key=out.get)
+    out[largest] = round(out[largest] + total - sum(out.values()), 3)
+    return out
+
+
 @dataclass
 class MonthlyRecord:
     year: int
@@ -13,6 +30,8 @@ class MonthlyRecord:
     purchased_kwh: Optional[float] = None
     purchased_kwh_peak: Optional[float] = None
     purchased_kwh_offpeak: Optional[float] = None
+    # Zakup per strefa {strefa: kWh}: peak/offpeak (liczniki G12W), morning_peak/evening_peak/other (G13).
+    purchased_kwh_zones: Optional[dict] = None
     exported_kwh: Optional[float] = None
     self_consumed_kwh: Optional[float] = None
     buy_price_pln_kwh: Optional[float] = None

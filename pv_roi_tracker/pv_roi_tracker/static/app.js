@@ -817,8 +817,36 @@ function renderRateTrendChart(rateTrend) {
 
 
 /* -- History table -- */
+const _ZONE_LABELS = { peak: 'szczyt G12W', offpeak: 'poza szczytem G12W',
+  morning_peak: 'szczyt przedpoł. G13', evening_peak: 'szczyt popoł. G13', other: 'pozostałe G13' };
+const _G13_ZONE_KEYS = ['morning_peak', 'evening_peak', 'other'];
+
+function _zoneBadge(cls, title, label) {
+  return ' <span class="badge ' + cls + '" title="' + title + '">' + label + '</span>';
+}
+
+/* Zakup z rekordu w 3 kolumnach [szczyt przedpoł., szczyt popoł., poza szczytem] (kWh | null) + badge
+   do pierwszej kolumny. */
+function _purchaseCols(r) {
+  const z = r.purchased_kwh_zones;
+  if (z && _G13_ZONE_KEYS.some(k => z[k] != null)) {
+    const v = k => z[k] || 0;
+    const mixed = z.peak != null || z.offpeak != null;
+    const title = Object.keys(z).map(k => (_ZONE_LABELS[k] || k) + ': ' + kwh(z[k])).join('; ');
+    return { cols: [v('peak') + v('morning_peak'), v('evening_peak'), v('offpeak') + v('other')],
+             badge: mixed ? _zoneBadge('badge-g11', title, 'G12W+G13') : '' };
+  }
+  const peak = r.purchased_kwh_peak, offpeak = r.purchased_kwh_offpeak;
+  let badge = '';
+  if (peak != null) {
+    if (r.tariff === 'G11') badge = _zoneBadge('badge-g11', 'Taryfa G11 (całodobowa) — pełne zużycie ujęte w pierwszej kolumnie; brak strefy poza szczytem', 'G11');
+    else if (r.tariff === 'G13') badge = _zoneBadge('badge-g11', 'Brak rozbicia stref — cały szczyt (przedpoł. i popoł.) łącznie', 'szczyt łącznie');
+    else badge = _zoneBadge('badge-g11', 'cały szczyt G12W', 'G12W');
+  }
+  return { cols: [peak, null, offpeak], badge };
+}
+
 function renderHistTable(records, monthClosed, invoices) {
-  const g11BadgeSpan = (title) => ' <span class="badge badge-g11" title="' + title + '">G11</span>';
   // Build lookup: YYYY-MM → invoice data
   const invByMonth = {};
   (invoices || []).forEach(inv => { invByMonth[inv.month] = inv; });
@@ -827,8 +855,9 @@ function renderHistTable(records, monthClosed, invoices) {
     '<th title="kWh wyprodukowane">Produkcja</th>' +
     '<th title="kWh sprzedane">Sprzedane</th>' +
     '<th title="kWh autokonsumpcja">Autokons.</th>' +
-    '<th title="kWh zakupione w szczycie">Zakup szczyt</th>' +
-    '<th title="kWh zakupione poza szczytem">Zakup poza</th>' +
+    '<th title="kWh zakupione w szczycie przedpołudniowym (G12W: cały szczyt; G11: całość)">Szczyt przedpoł.</th>' +
+    '<th title="kWh zakupione w szczycie popołudniowym (G13)">Szczyt popoł.</th>' +
+    '<th title="kWh zakupione poza szczytem">Poza szczytem</th>' +
     '<th title="PLN/kWh cena zakupu">Cena zakupu</th>' +
     '<th title="PLN/kWh RCEm">RCEm</th>' +
     '<th title="PLN oszczednosci autokonsumpcji">Oszcz. autokons.</th>' +
@@ -850,7 +879,7 @@ function renderHistTable(records, monthClosed, invoices) {
   const yearTotals = {};
   for (const r of records) {
     const y = r.month_label.substring(0, 4);
-    if (!yearTotals[y]) yearTotals[y] = {produced: 0, exported: 0, sc: 0, self_sav: 0, feedin: 0, arbitrage: 0, total: 0, purchase: 0, net_grid: 0, consumed: 0, peak_kw: 0, offpeak_kw: 0, peak_kw_count: 0, g11_count: 0};
+    if (!yearTotals[y]) yearTotals[y] = {produced: 0, exported: 0, sc: 0, self_sav: 0, feedin: 0, arbitrage: 0, total: 0, purchase: 0, net_grid: 0, consumed: 0, buy_kwh: [0, 0, 0], buy_count: [0, 0, 0], g11_count: 0};
     const t = yearTotals[y];
     t.produced    += r.produced_kwh          || 0;
     t.exported    += r.exported_kwh          || 0;
@@ -862,8 +891,9 @@ function renderHistTable(records, monthClosed, invoices) {
     t.purchase    += r.purchase_cost_pln     || 0;
     t.net_grid    += r.net_grid_cost         || 0;
     t.consumed    += r.consumed_kwh          || 0;
-    if (r.purchased_kwh_peak != null) { t.peak_kw += r.purchased_kwh_peak; t.peak_kw_count++; }
-    if (r.purchased_kwh_offpeak != null) t.offpeak_kw += r.purchased_kwh_offpeak;
+    _purchaseCols(r).cols.forEach((v, i) => {
+      if (v != null) { t.buy_kwh[i] += v; t.buy_count[i]++; }
+    });
     if (r.tariff === 'G11') t.g11_count++;
   }
 
@@ -871,17 +901,16 @@ function renderHistTable(records, monthClosed, invoices) {
     const t = yearTotals[y];
     const suff = t.consumed > 0 ? pct(t.sc / t.consumed * 100) : '—';
     const g11YearBadge = t.g11_count > 0
-      ? g11BadgeSpan('Zawiera ' + t.g11_count + ' mies. taryfy G11 (całodobowa) — suma szczyt obejmuje pełne zużycie tych miesięcy')
+      ? _zoneBadge('badge-g11', 'Zawiera ' + t.g11_count + ' mies. taryfy G11 (całodobowa) — suma pierwszej kolumny obejmuje pełne zużycie tych miesięcy', 'G11')
       : '';
-    const pkCell  = t.peak_kw_count > 0 ? kwh(t.peak_kw) + g11YearBadge : '—';
-    const opkCell = t.peak_kw_count > 0 ? kwh(t.offpeak_kw) : '—';
+    const buyCells = t.buy_kwh.map((v, i) =>
+      '<td>' + (t.buy_count[i] > 0 ? kwh(v) + (i === 0 ? g11YearBadge : '') : '—') + '</td>').join('');
     return '<tr class="yr">' +
       '<td>' + y + ' – suma</td>' +
       '<td>' + kwh(t.produced) + '</td>' +
       '<td>' + kwh(t.exported) + '</td>' +
       '<td>' + kwh(t.sc)       + '</td>' +
-      '<td>' + pkCell  + '</td>' +
-      '<td>' + opkCell + '</td>' +
+      buyCells +
       '<td colspan="2">—</td>' +
       '<td>' + pln(t.self_sav,  0) + '</td>' +
       '<td>' + pln(t.feedin,   0) + '</td>' +
@@ -942,19 +971,16 @@ function renderHistTable(records, monthClosed, invoices) {
 
     const autarkia = r.self_sufficiency_pct != null ? pct(r.self_sufficiency_pct) : '—';
 
-    const g11Badge = r.tariff === 'G11'
-      ? g11BadgeSpan('Taryfa G11 (całodobowa) — pełne zużycie ujęte w kolumnie szczyt; brak strefy poza szczytem')
-      : '';
-    const pkCell  = r.purchased_kwh_peak    != null ? kwh(r.purchased_kwh_peak) + g11Badge : '—';
-    const opkCell = r.purchased_kwh_offpeak != null ? kwh(r.purchased_kwh_offpeak)         : '—';
+    const buy = _purchaseCols(r);
+    const buyCells = buy.cols.map((v, i) =>
+      '<td>' + (v != null ? kwh(v) + (i === 0 ? buy.badge : '') : '—') + '</td>').join('');
 
     html += '<tr' + cls + '>' +
       '<td>' + monthLabel + '</td>' +
       '<td>' + producedCell + '</td>' +
       '<td>' + kwh(r.exported_kwh) + '</td>' +
       '<td>' + kwh(r.self_consumed_kwh) + '</td>' +
-      '<td>' + pkCell + '</td>' +
-      '<td>' + opkCell + '</td>' +
+      buyCells +
       '<td>' + price(r.buy_price) + '</td>' +
       '<td>' + feedinPriceCell(r) + '</td>' +
       '<td>' + pln(r.self_savings, 2) + '</td>' +
@@ -1968,6 +1994,15 @@ async function submitOverride() {
 
 /* -- Main data load -- */
 /* -- Magazyn +5 kWh tab -- */
+/* Sieć pompy w 3 strefach. Miesiąc bez godzin trzystrefowych: `pre` to cały szczyt G12W, `eve` = null. */
+function _hpGridCols(m) {
+  const h3 = m.hours_3zone || 0, eve = m.kwh_grid_evening || 0;
+  let badge = '';
+  if (h3 === 0) badge = _zoneBadge('badge-g11', 'cały szczyt G12W', 'G12W');
+  else if (h3 < m.hours) badge = _zoneBadge('badge-g11', 'Miesiąc mieszany: przedpoł. zawiera też cały szczyt G12W', 'G12W+G13');
+  return { pre: m.kwh_grid_peak - eve, eve: h3 === 0 ? null : eve, off: m.kwh_grid_offpeak, badge };
+}
+
 function renderHeatpumpTab(hp, enabled) {
   const waiting = document.getElementById('hpWaiting');
   const disabled = document.getElementById('hpDisabled');
@@ -2016,8 +2051,9 @@ function renderHeatpumpTab(hp, enabled) {
     data: { labels, datasets: [
       { label: 'PV', data: months.map(m => m.kwh_pv), backgroundColor: 'rgba(234,179,8,0.85)', stack: 'k' },
       { label: 'Bateria', data: months.map(m => m.kwh_batt), backgroundColor: 'rgba(22,163,74,0.80)', stack: 'k' },
-      { label: 'Sieć — szczyt', data: months.map(m => m.kwh_grid_peak), backgroundColor: 'rgba(220,38,38,0.75)', stack: 'k' },
-      { label: 'Sieć — dolina', data: months.map(m => m.kwh_grid_offpeak), backgroundColor: 'rgba(220,38,38,0.35)', stack: 'k' },
+      { label: 'Sieć przedpoł.', data: months.map(m => _hpGridCols(m).pre), backgroundColor: 'rgba(220,38,38,0.75)', stack: 'k' },
+      { label: 'Sieć popoł.', data: months.map(m => _hpGridCols(m).eve), backgroundColor: 'rgba(234,88,12,0.75)', stack: 'k' },
+      { label: 'Sieć poza', data: months.map(m => _hpGridCols(m).off), backgroundColor: 'rgba(220,38,38,0.35)', stack: 'k' },
       { label: 'Koszt got. (zł)', data: months.map(m => m.cash_pln), type: 'line', yAxisID: 'y1',
         borderColor: '#1f2937', backgroundColor: 'transparent', borderWidth: 2, pointRadius: 2 },
     ]},
@@ -2071,10 +2107,11 @@ function renderHeatpumpTab(hp, enabled) {
   document.getElementById('hpSeasonFullTbl').innerHTML = htmlFull + '</tbody>';
 
   let htmlM = '<thead><tr><th>Miesiąc</th><th>Grzanie</th><th>CWU</th><th>Inne</th><th>Razem kWh</th>' +
-    '<th>PV</th><th>Bateria</th><th>Sieć szczyt</th><th>Sieć dolina</th>' +
+    '<th>PV</th><th>Bateria</th><th>Sieć przedpoł.</th><th>Sieć popoł.</th><th>Sieć poza</th>' +
     '<th>zł got.</th><th>zł ekon.</th><th>Pokrycie %</th><th>HDD</th></tr></thead><tbody>';
   for (let i = months.length - 1; i >= 0; i--) {
     const m = months[i];
+    const g = _hpGridCols(m);
     htmlM += '<tr><td>' + m.ym + (m.anomaly_hours ? ' <span class="proj-hint" title="' + m.anomaly_hours + ' godz. z anomalią licznika">&#9888;</span>' : '') + '</td>' +
       '<td>' + kwh(m.kwh_heating) + '</td>' +
       '<td>' + kwh(m.kwh_dhw) + '</td>' +
@@ -2082,8 +2119,9 @@ function renderHeatpumpTab(hp, enabled) {
       '<td><b>' + kwh(m.kwh_total) + '</b></td>' +
       '<td>' + kwh(m.kwh_pv) + '</td>' +
       '<td>' + kwh(m.kwh_batt) + '</td>' +
-      '<td>' + kwh(m.kwh_grid_peak) + '</td>' +
-      '<td>' + kwh(m.kwh_grid_offpeak) + '</td>' +
+      '<td>' + kwh(g.pre) + g.badge + '</td>' +
+      '<td>' + (g.eve != null ? kwh(g.eve) : '—') + '</td>' +
+      '<td>' + kwh(g.off) + '</td>' +
       '<td>' + pln(m.cash_pln, 2) + '</td>' +
       '<td>' + pln(m.econ_pln, 2) + '</td>' +
       '<td>' + (m.pv_battery_coverage_pct != null ? pct(m.pv_battery_coverage_pct) : '—') + '</td>' +

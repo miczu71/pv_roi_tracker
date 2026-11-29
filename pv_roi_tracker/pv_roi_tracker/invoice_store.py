@@ -27,7 +27,7 @@ PDF_DIR_NAME = 'pdfs'
 
 # Fields captured in the pre-reconcile snapshot (used for revert on Remove)
 _SNAPSHOT_FIELDS = (
-    'purchased_kwh', 'purchased_kwh_peak', 'purchased_kwh_offpeak',
+    'purchased_kwh', 'purchased_kwh_peak', 'purchased_kwh_offpeak', 'purchased_kwh_zones',
     'exported_kwh', 'buy_price_pln_kwh', 'self_consumed_kwh',
     'self_consumed_savings_pln', 'feedin_revenue_pln', 'purchase_cost_pln',
 )

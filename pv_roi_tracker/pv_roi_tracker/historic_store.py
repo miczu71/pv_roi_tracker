@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
-from .models import MonthlyRecord
+from .models import MonthlyRecord, scale_zones
 
 logger = logging.getLogger(__name__)
 
@@ -238,7 +238,7 @@ _PATCHABLE_FIELDS = {
 
 # Fields overwritten by reconcile_invoice — captured for revert snapshots
 _RECONCILE_FIELDS = (
-    'purchased_kwh', 'purchased_kwh_peak', 'purchased_kwh_offpeak',
+    'purchased_kwh', 'purchased_kwh_peak', 'purchased_kwh_offpeak', 'purchased_kwh_zones',
     'exported_kwh', 'buy_price_pln_kwh', 'self_consumed_kwh',
     'self_consumed_savings_pln', 'feedin_revenue_pln', 'purchase_cost_pln',
     'tariff',
@@ -263,7 +263,8 @@ def restore_month(year: int, month: int, snapshot: dict, path: Path = DEFAULT_PA
     Returns True if the month was found and restored.
     """
     def _apply(m: dict) -> None:
-        for field_key, value in snapshot.items():
+        # Starszy snapshot nie ma stref — przed rekonsyliacją ich nie było.
+        for field_key, value in {'purchased_kwh_zones': None, **snapshot}.items():
             m[field_key] = value
     found = _mutate_month(year, month, path, _apply)
     if found:
@@ -280,12 +281,37 @@ def patch_month_field(
 ) -> bool:
     if field not in _PATCHABLE_FIELDS:
         raise ValueError(f"Field '{field}' is not patchable")
-    found = _mutate_month(year, month, path, lambda m: m.__setitem__(field, value))
+    def _apply(m: dict) -> None:
+        m[field] = value
+        # Ręczna korekta zakupu unieważnia podział na strefy (UI wraca do szczyt/poza).
+        if field in ('purchased_kwh', 'purchased_kwh_peak', 'purchased_kwh_offpeak'):
+            m['purchased_kwh_zones'] = None
+    found = _mutate_month(year, month, path, _apply)
     if found:
         logger.info("Patched %d-%02d %s = %s", year, month, field, value)
     else:
         logger.warning("patch_month_field: month %d-%02d not found in %s", year, month, path)
     return found
+
+
+def _reconciled_zones(data, record_zones: Optional[dict]) -> Optional[dict]:
+    """`purchased_kwh_zones` po rekonsyliacji; None → UI pokazuje purchased_kwh_peak/offpeak."""
+    total = data.imported_kwh
+
+    def _adds_up(*parts) -> bool:
+        return total is not None and abs(sum(parts) - total) <= 0.5
+
+    g13 = {z: getattr(data, f'imported_kwh_{k}', None)
+           for z, k in (('morning_peak', 'morning'), ('evening_peak', 'evening'), ('other', 'other'))}
+    if all(v is not None for v in g13.values()) and _adds_up(*g13.values()):
+        return g13
+    peak, offpeak = data.imported_kwh_peak, data.imported_kwh_offpeak
+    if (peak is not None and _adds_up(peak, offpeak or 0.0)
+            and not set(record_zones or ()) & set(g13)):
+        return None
+    if total is None:
+        return None
+    return scale_zones(record_zones, total)
 
 
 def reconcile_invoice(
@@ -313,6 +339,7 @@ def reconcile_invoice(
         m['purchased_kwh']         = data.imported_kwh
         m['purchased_kwh_peak']    = peak
         m['purchased_kwh_offpeak'] = offpeak
+        m['purchased_kwh_zones']   = _reconciled_zones(data, m.get('purchased_kwh_zones'))
         m['tariff']                = data.tariff
         m['exported_kwh']          = data.exported_kwh
         if data.blended_gross is not None:

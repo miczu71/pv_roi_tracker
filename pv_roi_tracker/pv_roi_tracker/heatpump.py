@@ -36,6 +36,7 @@ from typing import Optional
 from .battery_sim import is_peak
 
 _SEASON_START_MONTH = 9  # wrzesień — początek sezonu grzewczego
+_THREE_ZONE_NAMES = ('morning_peak', 'evening_peak', 'other')  # strefy G13
 
 
 # ── Klucze godzinowe 'YYYY-MM-DDTHH' ──────────────────────────────────────────
@@ -216,8 +217,12 @@ def run_hours(
     battery_efficiency: float = 0.92,
     is_peak_fn=None,
     hour_price_fn=None,
+    zone_fn=None,
 ) -> list[dict]:
     """Przelicz WSZYSTKIE godziny chronologicznie (pula baterii ma pamięć).
+
+    zone_fn: opcjonalnie datetime -> nazwa strefy | None (`tariff_zones.zone_fn`); służy tylko do
+    wydzielenia popołudniowego szczytu G13 i liczenia godzin trzystrefowych.
 
     Zwraca listę wzbogaconych rekordów godzinowych (jeden dict na klucz), do
     dalszej agregacji przez `aggregate_months`/`aggregate_seasons`."""
@@ -249,6 +254,7 @@ def run_hours(
                + attrib['hp_pv'] * (pv_price if pv_price is not None else (grid_price or 0.0)))
         has_price = grid_price is not None
         hour_peak = (is_peak_fn or is_peak)(datetime(d.year, d.month, d.day, hour))
+        zone = zone_fn(datetime(d.year, d.month, d.day, hour)) if zone_fn else None
 
         out.append({
             'hour_key': hk, 'date': d, 'hour': hour, 'ym': ym,
@@ -257,6 +263,8 @@ def run_hours(
             'hp_pv': attrib['hp_pv'], 'hp_batt': attrib['hp_batt'], 'hp_grid': attrib['hp_grid'],
             'hp_grid_peak': attrib['hp_grid'] if hour_peak else 0.0,
             'hp_grid_offpeak': attrib['hp_grid'] if not hour_peak else 0.0,
+            'hp_grid_evening': attrib['hp_grid'] if zone == 'evening_peak' else 0.0,
+            'three_zone': zone in _THREE_ZONE_NAMES,
             'cash_pln': cash if has_price else 0.0,
             'econ_pln': econ if has_price else 0.0,
             'has_price': has_price,
@@ -272,6 +280,7 @@ def _new_bucket() -> dict:
     return {
         'kwh_heating': 0.0, 'kwh_dhw': 0.0, 'kwh_other': 0.0, 'kwh_total': 0.0,
         'kwh_pv': 0.0, 'kwh_batt': 0.0, 'kwh_grid_peak': 0.0, 'kwh_grid_offpeak': 0.0,
+        'kwh_grid_evening': 0.0, 'hours_3zone': 0,
         'cash_pln': 0.0, 'econ_pln': 0.0, 'hdd': 0.0, 'temp_hours': 0,
         'anomaly_hours': 0, 'hours_no_price': 0, 'hours': 0,
     }
@@ -286,6 +295,8 @@ def _add_hour(bucket: dict, r: dict, hdd_base: float) -> None:
     bucket['kwh_batt'] += r['hp_batt']
     bucket['kwh_grid_peak'] += r['hp_grid_peak']
     bucket['kwh_grid_offpeak'] += r['hp_grid_offpeak']
+    bucket['kwh_grid_evening'] += r['hp_grid_evening']   # podzbiór kwh_grid_peak
+    bucket['hours_3zone'] += r['three_zone']
     bucket['cash_pln'] += r['cash_pln']
     bucket['econ_pln'] += r['econ_pln']
     if r['t_out'] is not None:
@@ -307,6 +318,7 @@ def _finalize_bucket(b: dict) -> dict:
         'kwh_other': round(b['kwh_other'], 1), 'kwh_total': round(total, 1),
         'kwh_pv': round(b['kwh_pv'], 1), 'kwh_batt': round(b['kwh_batt'], 1),
         'kwh_grid_peak': round(b['kwh_grid_peak'], 1), 'kwh_grid_offpeak': round(b['kwh_grid_offpeak'], 1),
+        'kwh_grid_evening': round(b['kwh_grid_evening'], 1), 'hours_3zone': b['hours_3zone'],
         'cash_pln': round(b['cash_pln'], 2), 'econ_pln': round(b['econ_pln'], 2),
         'hdd': hdd if b['temp_hours'] > 0 else None,
         'pv_battery_coverage_pct': round(coverage, 1) if coverage is not None else None,
@@ -385,6 +397,7 @@ def compute(
     hdd_base: float = 15.0,
     is_peak_fn=None,
     hour_price_fn=None,
+    zone_fn=None,
 ) -> Optional[dict]:
     """Pełny payload zakładki „Pompa ciepła" dla `/api/data`. None gdy brak
     godzin (funkcja wyłączona lub jeszcze nic nie pobrano)."""
@@ -393,7 +406,7 @@ def compute(
     if today is None:
         today = date.today()
     rows = run_hours(hours, rates_by_month, rcem_by_month, battery_efficiency, is_peak_fn,
-                    hour_price_fn)
+                    hour_price_fn, zone_fn)
     months = aggregate_months(rows, hdd_base)
     seasons = aggregate_seasons(rows, today, hdd_base)
     current = next((s for s in seasons if s['is_current']), None)

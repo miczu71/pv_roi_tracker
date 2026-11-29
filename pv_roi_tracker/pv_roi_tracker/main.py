@@ -235,9 +235,22 @@ def _baseline_tariff() -> str:
 
 def _periods_peak_fn():
     """Funkcja szczytu wg okresów taryfy; None gdy brak okresów (symulacje zostają przy G12w)."""
-    from . import tariff_catalog as _tcat, tariff_history as _th, tariff_zones as _tz
-    periods = _th.with_override(_th.load(TARIFF_PERIODS_PATH), CURRENT_TARIFF_OVERRIDE, date.today())
+    from . import tariff_catalog as _tcat, tariff_zones as _tz
+    periods = _tariff_periods()
     return _tz.peak_fn(periods, _tcat.load_catalog()) if periods else None
+
+
+def _periods_zone_fn():
+    """Funkcja strefy wg okresów taryfy; None gdy brak okresów."""
+    from . import tariff_catalog as _tcat, tariff_zones as _tz
+    periods = _tariff_periods()
+    return _tz.zone_fn(periods, _tcat.load_catalog()) if periods else None
+
+
+def _tariff_periods() -> list:
+    """Okresy taryfy z uwzględnieniem override'u bieżącej taryfy."""
+    from . import tariff_history as _th
+    return _th.with_override(_th.load(TARIFF_PERIODS_PATH), CURRENT_TARIFF_OVERRIDE, date.today())
 
 
 _HOUR_PRICE_WARNED: set = set()
@@ -1402,7 +1415,7 @@ def main() -> None:
                 hours, rates_by_month, rcem_by_month,
                 battery_efficiency=live_reader._BATTERY_RT_EFF,
                 today=today, hdd_base=HEATPUMP_HDD_BASE_TEMP,
-                is_peak_fn=_periods_peak_fn(),
+                is_peak_fn=_periods_peak_fn(), zone_fn=_periods_zone_fn(),
                 hour_price_fn=_hour_price_fn_for(skip_months=_invoice_rates_months,
                                                  g13_invoice=_g13_invoice))
             _web.update_heatpump(payload)

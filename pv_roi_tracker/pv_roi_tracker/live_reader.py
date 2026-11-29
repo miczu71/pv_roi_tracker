@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 import requests
 import websocket as _ws
 
-from .models import MonthlyRecord
+from .models import MonthlyRecord, scale_zones
 from .sc_pricing import zone_priced_self_consumption
 
 logger = logging.getLogger(__name__)
@@ -787,6 +787,7 @@ def _build_record(
     zone_kwh/zone_prices: kWh i ceny brutto per strefa (np. G13: morning_peak/evening_peak/other).
     Gdy ceny pokrywają każdą niezerową strefę, `buy_price` = średnia ważona po strefach; inaczej
     dotychczasowa ścieżka peak/offpeak (G12w, historia). purchased_kwh_peak/offpeak bez zmian.
+    zone_kwh trafia też do `purchased_kwh_zones` (niezerowe strefy, przeskalowane do `imported`).
 
     v0.35.0 kWh-rebase notes:
       consumed_kwh is NOT a parameter here anymore — this installation has no
@@ -877,6 +878,7 @@ def _build_record(
         purchased_kwh=purchased,
         purchased_kwh_peak=purchased_kwh_peak,
         purchased_kwh_offpeak=purchased_kwh_offpeak,
+        purchased_kwh_zones=scale_zones(zone_kwh, imported),
         exported_kwh=exported,
         self_consumed_kwh=self_consumed_kwh,
         buy_price_pln_kwh=buy_price,

@@ -649,3 +649,38 @@ def test_read_current_month_arbitrage_prefers_lts_over_wrong_semantics_sensor():
     """Gdy REST=None, a LTS ma wartość, zapasowy sensor (inna semantyka) nie jest użyty."""
     result = _read_current_month_with_arb(rest_arb=None, lts_arb=10.0, fallback_state=999.0)
     assert result.battery_arbitrage_savings_pln == pytest.approx(10.0 * (1.0 * lr._BATTERY_RT_EFF - 0.5), abs=0.01)
+
+
+# ── _build_record: purchased_kwh_zones ──────────────────────────────────────
+
+def _build_zones(zone_kwh, imported):
+    with patch.object(lr, '_get_state', side_effect=lambda eid: None):
+        return lr._build_record(
+            year=2026, month=12, produced=100.0, exported=10.0,
+            peak=30.0, offpeak=70.0, arb_kwh=None, rcem_price=0.35,
+            imported=imported, zone_kwh=zone_kwh,
+        )
+
+
+def test_build_record_g13_zones_scaled_to_imported():
+    rec = _build_zones({'peak': 0.0, 'offpeak': 0.0, 'morning_peak': 10.0,
+                        'evening_peak': 20.0, 'other': 70.0}, imported=200.0)
+    assert rec.purchased_kwh_zones == {'morning_peak': 20.0, 'evening_peak': 40.0, 'other': 140.0}
+
+
+def test_build_record_mixed_month_zones_sum_exactly_to_imported():
+    rec = _build_zones({'peak': 1.0, 'offpeak': 1.0, 'morning_peak': 1.0}, imported=100.0)
+    assert set(rec.purchased_kwh_zones) == {'peak', 'offpeak', 'morning_peak'}
+    assert round(sum(rec.purchased_kwh_zones.values()), 3) == 100.0
+
+
+def test_build_record_zones_raw_without_imported():
+    rec = _build_zones({'morning_peak': 10.12345, 'other': 5.0, 'evening_peak': 0.0}, imported=None)
+    assert rec.purchased_kwh_zones == {'morning_peak': 10.123, 'other': 5.0}
+
+
+@pytest.mark.parametrize('zone_kwh', [None, {}, {'peak': 0.0, 'offpeak': 0.0}])
+def test_build_record_without_zone_data_has_no_zones(zone_kwh):
+    rec = _build_zones(zone_kwh, imported=100.0)
+    assert rec.purchased_kwh_zones is None
+    assert rec.purchased_kwh_peak == pytest.approx(30.0)

@@ -4,7 +4,7 @@ from datetime import datetime
 import pytest
 
 from pv_roi_tracker import battery_sim, tariff_zones
-from pv_roi_tracker.tariff_catalog import load_catalog
+from pv_roi_tracker.tariff_catalog import load_catalog, zone_for
 
 
 @pytest.fixture(scope="module")
@@ -73,3 +73,17 @@ def test_is_peak_zone_strefy_szczytu_i_pozostale():
     assert tariff_zones.is_peak_zone('G13', 'morning_peak') is True
     assert tariff_zones.is_peak_zone('G13', 'other') is False
     assert tariff_zones.is_peak_zone('G12w', 'day') is False
+
+
+def test_zone_fn_g13_zwraca_strefy_a_g12w_none(cat):
+    periods = [{'from': None, 'tariff': 'G12w'}, {'from': '2026-06-03', 'tariff': 'G13'}]
+    fn = tariff_zones.zone_fn(periods, cat)
+    assert fn(_dt(2, 7)) is None
+    for h in range(24):
+        assert fn(_dt(3, h)) == zone_for('G13', _dt(3, h), cat)
+    assert {fn(_dt(3, h)) for h in range(24)} == {'morning_peak', 'evening_peak', 'other'}
+
+
+def test_zone_fn_g11_i_brak_okresow_none(cat):
+    assert tariff_zones.zone_fn([{'from': None, 'tariff': 'G11'}], cat)(_dt(1, 7)) is None
+    assert tariff_zones.zone_fn([], cat)(_dt(1, 7)) is None

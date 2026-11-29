@@ -533,6 +533,7 @@ def api_data():
             'self_sufficiency_pct': self_suff,
             'purchased_kwh_peak': r.purchased_kwh_peak,
             'purchased_kwh_offpeak': r.purchased_kwh_offpeak,
+            'purchased_kwh_zones': r.purchased_kwh_zones,
             'tariff': r.tariff,
             'feedin_corrections': corrections.get(month_key) or None,
             'cpi_deflator': round(_cpi.get_deflator((r.year, r.month), today_ym_t, _infl), 4),

@@ -810,3 +810,9 @@ def test_month_data_period_spans_parts(tmp_path):
     assert d.billing_period_raw == '01.11.2026 - 30.11.2026'
     assert d.imported_kwh == pytest.approx(38.0)
     assert invoice_store.period_covers_month(d.billing_period_raw, 2026, 11)
+
+
+def test_snapshot_and_merge_fields_include_zones():
+    from pv_roi_tracker import historic_store, rebase
+    for fields in (invoice_store._SNAPSHOT_FIELDS, historic_store._RECONCILE_FIELDS, rebase._MERGE_FIELDS):
+        assert 'purchased_kwh_zones' in fields
