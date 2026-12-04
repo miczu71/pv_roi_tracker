@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.64.0] — 2026-12-04
+
+### Dodane
+- Opcja `payment_reminders` (domyślnie włączona): wyłączenie pushy o terminie płatności faktur z eBOK, np. gdy
+  pilnuje ich Budżet. Pasek płatności, rozbieżności wpłat i błędy eBOK działają bez zmian.
+
 ## [0.63.0] — 2026-12-04
 
 ### Dodane

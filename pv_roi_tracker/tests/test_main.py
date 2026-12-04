@@ -8,6 +8,9 @@ isolation, without booting the rest of the add-on.
 """
 from datetime import date
 
+import pytest
+
+from pv_roi_tracker import main as main_module
 from pv_roi_tracker.main import (
     previous_month, month_present, month_has_data,
     _months_since_commissioning, _heal_month_if_needed, _heal_action,
@@ -394,3 +397,15 @@ def test_ebok_missing_summary_masks_digits_source_and_month():
         {'month': '2026-10', 'sig': 'K<n>NXX<n>/<n>', 'name': 'Faktura', 'source': 'do_zapłaty'},
         {'month': '', 'sig': 'T/K<n>/XX<n>/<n>/<n>', 'name': 'Faktura rzeczywista', 'source': 'archiwum'},
     ]
+
+
+# ── payment reminders ─────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize('enabled, expected', [(True, 1), (False, 0)])
+def test_payment_reminders_option(monkeypatch, enabled, expected):
+    pushed = []
+    monkeypatch.setattr(main_module, 'PAYMENT_REMINDERS', enabled)
+    monkeypatch.setattr(main_module, '_notify_ha', lambda *a, **kw: pushed.append(a))
+
+    assert main_module._send_payment_notes([{'message': 'x'}]) == expected
+    assert len(pushed) == expected

@@ -36,6 +36,7 @@ INVOICE_LAYOUTS_PATH   = Path(os.environ.get('INVOICE_LAYOUTS_PATH', '/data/invo
 BACKUP_SHARE           = Path(os.environ.get('BACKUP_SHARE', '/share/pv_roi_tracker'))
 RCE_HOURLY_CACHE_PATH  = Path(os.environ.get('RCE_HOURLY_CACHE_PATH', '/data/rce_hourly.json'))
 MONTHLY_NOTIFY         = os.environ.get('MONTHLY_NOTIFY', 'true').lower() in ('1', 'true', 'yes')
+PAYMENT_REMINDERS      = os.environ.get('PAYMENT_REMINDERS', 'true').lower() in ('1', 'true', 'yes')
 TARIFF_CONFIG_PATH     = Path(os.environ.get('TARIFF_CONFIG_PATH', '/data/tariff_config.json'))  # tylko migracja
 TARIFF_OVERRIDES_PATH  = Path(os.environ.get('TARIFF_OVERRIDES_PATH', '/data/tariff_overrides.json'))
 BATTERY_CONFIG_PATH    = Path(os.environ.get('BATTERY_CONFIG_PATH', '/data/battery_config.json'))
@@ -221,6 +222,15 @@ def _notify_ha(title: str, message: str, target: str = 'family') -> None:
         logger.info('HA notification sent (%s): %s', target, message)
     except Exception:
         logger.exception('HA notification failed')
+
+
+def _send_payment_notes(notifications) -> int:
+    """Push o terminie płatności (opcja `payment_reminders`); zwraca liczbę wysłanych."""
+    if not PAYMENT_REMINDERS:
+        return 0
+    for note in notifications:
+        _notify_ha('PV ROI Tracker — termin płatności', note['message'], target='kacper')
+    return len(notifications)
 
 
 # ── Rejestr zdrowia zadań ─────────────────────────────────────────────────────
@@ -868,10 +878,6 @@ def main() -> None:
                        target='kacper')
             return {'ok': False, 'error': str(exc)}
 
-    def _send_payment_notes(notifications) -> None:
-        for note in notifications:
-            _notify_ha('PV ROI Tracker — termin płatności', note['message'], target='kacper')
-
     def ebok_sync() -> dict:
         """One eBOK sync: list the full invoice history, download+ingest only the
         documents not already present (dedup by invoice_number), push on problems.
@@ -988,7 +994,7 @@ def main() -> None:
             from . import ebok_client as _ec
             notifications = _pr.apply_refresh(docs, EBOK_PAYMENT_STATE_PATH, _date.today(),
                                               bool(getattr(client, 'unpaid_list_empty', False)))
-            _send_payment_notes(notifications)
+            sent = _send_payment_notes(notifications)
             payments_ok = _refresh_payments(client, docs, _date.today())
 
             # Taryfa z portalu → stan umowy + historia taryf (błąd odczytu nie psuje joba).
@@ -1024,8 +1030,8 @@ def main() -> None:
 
             payments_note = '' if payments_ok else '; odczyt wpłat nie powiódł się'
             _record_job('ebok_payment', payments_ok,
-                        f'wysłano {len(notifications)} przypomnień{payments_note}{tariff_note}')
-            return {'ok': True, 'sent': len(notifications)}
+                        f'wysłano {sent} przypomnień{payments_note}{tariff_note}')
+            return {'ok': True, 'sent': sent}
 
         return _ebok_run('ebok_payment', 'Sprawdzenie terminu płatności',
                          'Sprawdzenie terminu płatności nie powiodło się', body)

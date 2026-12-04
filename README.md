@@ -235,6 +235,7 @@ Add `https://github.com/miczu71/pv_roi_tracker` in **Settings → Add-ons → Ad
 | `panel_degradation_pct_year` | `0.5` | Assumed yearly panel output decay applied to projected NPV/IRR cashflows (od v0.31.0) |
 | `battery_roundtrip_efficiency` | `0.92` | Battery round-trip efficiency for arbitrage savings |
 | `monthly_notify` | `true` | Push a Polish month-close summary via `notify.family` |
+| `payment_reminders` | `true` | Push a Polish payment-due reminder for unpaid eBOK invoices (day before and on the due date); the status bar is unaffected |
 | `co2_factor_kg_kwh` | `0.597` | Grid CO₂ emission factor for the avoided-emissions sensor (KOBiZE, end-user electricity) |
 | `deposit_refund_pct` | `0.20` | Refund cap on expired deposit: `0.20` under RCEm, `0.30` under hourly RCE |
 | `timezone` | `Europe/Warsaw` | Container timezone. Must match the HA host TZ so month-close fires **before** utility meters reset at midnight. |
