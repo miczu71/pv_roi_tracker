@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import invoice_store
-from .ebok_client import EbokDocument, EbokLoginBlocked, normalize_signature
+from .ebok_client import EbokDocument, EbokLoginBlocked, _parse_date, normalize_signature
 
 logger = logging.getLogger(__name__)
 
@@ -68,10 +68,8 @@ def load_documents(path: Path) -> list[EbokDocument]:
 
 
 def _issued_iso(issued_on: str) -> Optional[str]:
-    try:
-        return datetime.strptime(issued_on or '', '%d.%m.%Y').date().isoformat()
-    except ValueError:
-        return None
+    issued = _parse_date(issued_on)
+    return issued.isoformat() if issued else None
 
 
 def _period(records: list) -> Optional[tuple]:
@@ -96,12 +94,11 @@ def _transfer_amount(gross: float, records: list) -> float:
         parts = [(r['amount_due_pln'], r.get('deposit_used_pln') or 0.0) for r in records
                  if r.get('doc_type', 'rozliczeniowa') == 'rozliczeniowa'
                  and r.get('amount_due_pln') is not None]
-        for due, used in parts:
-            if abs(due + used - gross) < _AMOUNT_TOLERANCE:
-                return round(due, 2)
-        if parts and abs(sum(due + used for due, used in parts) - gross) < _AMOUNT_TOLERANCE:
-            return round(sum(due for due, _ in parts), 2)
-    return round(gross, 2)
+        # Najpierw pojedynczy rekord, potem suma wszystkich (dokument z kilku części).
+        for group in [[part] for part in parts] + ([parts] if parts else []):
+            if abs(sum(due + used for due, used in group) - gross) < _AMOUNT_TOLERANCE:
+                return round(sum(due for due, _ in group), 2)
+    return gross
 
 
 def _has_content(path: Path) -> bool:
@@ -135,7 +132,7 @@ def export(docs, records, payment_state: dict, feed_dir: Path,
         key = normalize_signature(doc.signature)
         matched = by_signature.get(key, [])
         gross = round(doc.amount_gross_pln, 2)
-        amount = _transfer_amount(doc.amount_gross_pln, matched)
+        amount = _transfer_amount(gross, matched)
         paid = bool(doc.paid or (payment_state.get(doc.signature) or {}).get('paid') or amount <= 0)
 
         item = {'numer': doc.signature,

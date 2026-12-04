@@ -2081,7 +2081,6 @@ def main() -> None:
     logger.info('PV ROI Tracker v%s started — poll every %d min', __version__, POLL_INTERVAL)
 
     _backup_data()   # ensure /share copy is current on every start
-    _export_invoice_feed()
 
     # Startup: drop empty placeholder rows for months that haven't happened yet
     # (e.g. left over from a CSV import that pre-seeded a full calendar year) —
@@ -2132,6 +2131,7 @@ def main() -> None:
         logger.info('RCEm history %.0fh old — skipping startup scrape', _rcem_age_h)
 
     poll_and_publish()   # initial poll with up-to-date RCEm history
+    _export_invoice_feed()   # po naprawach startowych (_retry_stubs dopisuje okres, kwotę i PDF)
 
     # Pierwszy przebieg symulacji magazynu w tle (backfill LTS może potrwać ~30 s)
     _threading.Thread(target=battery_job, daemon=True, name='battery-sim-boot').start()
