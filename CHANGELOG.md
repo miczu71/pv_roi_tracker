@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.63.0] — 2026-12-04
+
+### Dodane
+- Eksport faktur Tauron do `/share/faktury/tauron` (`faktury.json` + PDF-y) dla magazynu faktur w Budżecie:
+  po synchronizacji eBOK, po dodaniu, usunięciu i treningu faktury oraz przy starcie. Kwota to kwota przelewu
+  (po depozycie prosumenckim), `brutto` osobno, gdy się różni.
+- Synchronizacja eBOK dociąga brakujące PDF-y (do 15 na przebieg). Błąd logowania lub sieci kończy pobieranie,
+  wcześniej nieudane dokumenty idą na koniec kolejki.
+- Zadanie `invoice_feed` w stanie add-onu.
+
+### Zmienione
+- Gdy po ponownym logowaniu eBOK nadal zwraca stronę logowania, nie ma kolejnych prób z innym `docMode`.
+
 ## [0.62.0] — 2026-11-29
 
 ### Dodane
