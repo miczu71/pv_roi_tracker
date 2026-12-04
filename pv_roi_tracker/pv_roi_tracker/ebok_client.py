@@ -192,7 +192,7 @@ class EbokClient:
         self.login()
         r = self._get_retrying(url, headers={'User-Agent': USER_AGENT}, timeout=timeout)
         if _is_login_page(r):
-            raise EbokError('Sesja eBOK nie utrzymała się po ponownym logowaniu '
+            raise EbokLoginFailed('Sesja eBOK nie utrzymała się po ponownym logowaniu '
                             '(serwer nadal zwraca stronę logowania)')
         return r
 
@@ -338,7 +338,7 @@ class EbokClient:
         Zwraca pierwszy poprawny PDF, inaczej rzuca ostatni błąd."""
         try:
             return self.download_pdf(pdf_url)
-        except EbokLoginBlocked:
+        except (EbokLoginBlocked, EbokLoginFailed):   # inny docMode nie pomoże, a każda próba to logowanie
             raise
         except EbokError as exc:   # też „odpowiedź nie jest PDF” / błędny status — typowe dla złego docMode
             last: EbokError = exc
@@ -354,7 +354,7 @@ class EbokClient:
                 pdf = self.download_pdf(url)
                 logger.info('eBOK: PDF pobrany z zapasowym docMode=%s', mode)
                 return pdf
-            except EbokLoginBlocked:
+            except (EbokLoginBlocked, EbokLoginFailed):
                 raise
             except EbokError as exc:
                 last = exc

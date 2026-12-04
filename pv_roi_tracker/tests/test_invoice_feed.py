@@ -5,9 +5,10 @@ import json
 from datetime import date
 
 import pytest
+import requests
 
 from pv_roi_tracker import invoice_feed
-from pv_roi_tracker.ebok_client import EbokDocument, EbokError, EbokLoginBlocked
+from pv_roi_tracker.ebok_client import EbokDocument, EbokError, EbokLoginBlocked, EbokLoginFailed
 
 SIG = 'T/K1/XX000000/0001/26'
 SIG2 = 'T/K1/XX000000/0002/26'
@@ -30,8 +31,13 @@ def _feed(tmp_path):
     return json.loads((tmp_path / 'feed' / 'faktury.json').read_text(encoding='utf-8'))
 
 
-def _export(tmp_path, docs, records=(), state=None, **kw):
-    return invoice_feed.export(docs, list(records), state or {}, tmp_path / 'feed', **kw)
+def _export(tmp_path, docs, records=(), state=None, fetch_pdf=None, max_downloads=15):
+    feed = tmp_path / 'feed'
+    counts = {'pdf_downloaded': 0}
+    if fetch_pdf:
+        counts = invoice_feed.download_missing(docs, list(records), feed, fetch_pdf, max_downloads)
+    counts.update(invoice_feed.export(docs, list(records), state or {}, feed))
+    return counts
 
 
 def _only(tmp_path, docs, records=(), state=None, **kw):
@@ -198,6 +204,79 @@ def test_login_blocked_propagates(tmp_path):
         _export(tmp_path, [_doc()], fetch_pdf=fetch)
 
 
+# ── pobieranie PDF: porażki ────────────────────────────────────────────────
+
+def _many(n):
+    return [_doc(f'T/K1/XX000000/{i:04d}/26', issued=f'{20 - i:02d}.10.2026') for i in range(1, n + 1)]
+
+
+@pytest.mark.parametrize('error', [EbokLoginFailed('x'), requests.exceptions.ConnectionError('x')])
+def test_login_or_network_error_stops_downloading(tmp_path, error):
+    calls = []
+
+    def fetch(doc):
+        calls.append(doc.signature)
+        raise error
+
+    counts = _export(tmp_path, _many(3), fetch_pdf=fetch)
+    assert len(calls) == 1
+    assert (counts['pdf_failed'], counts['pdf_pending'], counts['invoices']) == (1, 2, 3)
+
+
+def test_failures_in_a_row_stop_and_go_to_end_of_queue(tmp_path):
+    docs = _many(5)
+    broken = {d.signature for d in docs[:3]}
+
+    def fetch(doc):
+        if doc.signature in broken:
+            raise EbokError('x')
+        return b'%PDF x'
+
+    first = _export(tmp_path, docs, fetch_pdf=fetch, max_downloads=3)
+    assert (first['pdf_failed'], first['pdf_downloaded']) == (3, 0)
+    second = _export(tmp_path, docs, fetch_pdf=fetch, max_downloads=3)
+    assert second['pdf_downloaded'] == 2
+
+
+# ── kwoty, atomowość, ścieżki ──────────────────────────────────────────────
+
+def test_deposit_covering_whole_amount_means_paid(tmp_path):
+    item = _only(tmp_path, [_doc()], [_rec(due=0.0, used=100.0)])
+    assert (item['kwota'], item['brutto'], item['do_zaplaty'], item['status']) == (0, 100.0, 0, 'oplacona')
+
+
+def test_correction_and_incomplete_records_do_not_change_amount(tmp_path):
+    records = [_rec(due=10.0, used=90.0, doc_type='korekta'), _rec(due=None, used=100.0)]
+    assert _only(tmp_path, [_doc()], records)['kwota'] == 100.0
+
+
+def test_failed_write_keeps_previous_feed(tmp_path, monkeypatch):
+    _export(tmp_path, [_doc()])
+    before = _feed(tmp_path)
+
+    def boom(*a):
+        raise OSError('dysk')
+
+    monkeypatch.setattr(invoice_feed.os, 'replace', boom)
+    with pytest.raises(OSError):
+        _export(tmp_path, [_doc(gross=5.0)])
+    assert _feed(tmp_path) == before
+    assert not list((tmp_path / 'feed').glob('*.tmp'))
+
+
+def test_hostile_signature_stays_inside_feed_dir(tmp_path):
+    _export(tmp_path, [_doc('../../x'), _doc('///')], fetch_pdf=lambda d: b'%PDF x')
+    assert not list(tmp_path.glob('*.pdf'))
+    for item in _feed(tmp_path)['faktury']:
+        assert '/' not in item.get('pdf', '')
+
+
+def test_partial_list_keeps_unpaid_documents_from_snapshot():
+    previous = [_doc(), _doc(SIG2, paid=True), _doc(SIG3)]
+    merged = invoice_feed.merge_partial([_doc(SIG3, paid=True)], previous)
+    assert [(d.signature, d.paid) for d in merged] == [(SIG3, True), (SIG, False)]
+
+
 # ── spięcie w main ─────────────────────────────────────────────────────────
 
 def _patch_main(monkeypatch, tmp_path):
@@ -220,7 +299,7 @@ def test_main_export_uses_snapshot_when_called_without_documents(monkeypatch, tm
         def download_pdf_any_mode(self, url):
             return b'%PDF x'
 
-    m._export_invoice_feed([_doc()], Client())
+    m._export_invoice_feed([_doc()], Client(), download=True)
     m._export_invoice_feed()
     assert jobs == [('invoice_feed', True), ('invoice_feed', True)]
     assert _feed(tmp_path)['faktury'][0]['pdf'] == PDF_NAME
@@ -234,7 +313,10 @@ def test_main_export_records_failure_but_propagates_login_block(monkeypatch, tmp
             raise EbokLoginBlocked('x')
 
     with pytest.raises(EbokLoginBlocked):
-        m._export_invoice_feed([_doc()], Client())
+        m._export_invoice_feed([_doc()], Client(), download=True)
+    assert _feed(tmp_path)['faktury'][0]['numer'] == SIG   # feed zapisany mimo blokady
+    assert jobs == [('invoice_feed', False)]
+    jobs.clear()
     blocker = tmp_path / 'blocker'
     blocker.write_text('plik zamiast katalogu')
     monkeypatch.setattr(m, 'INVOICE_FEED_DIR', blocker)

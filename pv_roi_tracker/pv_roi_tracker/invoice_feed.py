@@ -9,28 +9,36 @@ from __future__ import annotations
 import json
 import logging
 import os
-import threading
+import tempfile
 from dataclasses import asdict
 from datetime import date, datetime
 from pathlib import Path
 from typing import Callable, Optional
 
+import requests
+
 from . import invoice_store
-from .ebok_client import EbokDocument, EbokLoginBlocked, _parse_date, normalize_signature
+from .ebok_client import (EbokDocument, EbokLoginBlocked, EbokLoginFailed, _parse_date,
+                          normalize_signature)
 
 logger = logging.getLogger(__name__)
 
 SOURCE = 'tauron'
 FEED_NAME = 'faktury.json'
+FAILURES_NAME = '.pdf_failures.json'
+MAX_CONSECUTIVE_FAILURES = 3
 _AMOUNT_TOLERANCE = 0.02
 
 
 def _atomic_write(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Nazwa per wątek: eksport z panelu WWW i z harmonogramu mogą się nałożyć.
-    tmp = path.with_name(f'{path.name}.{threading.get_ident()}.tmp')
+    # /share jest wspólny z innymi add-onami: losowa nazwa tmp tworzona na wyłączność.
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f'{path.name}.', suffix='.tmp')
+    tmp = Path(name)
     try:
-        tmp.write_bytes(data)
+        with os.fdopen(fd, 'wb') as fh:
+            os.fchmod(fh.fileno(), 0o644)
+            fh.write(data)
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
@@ -65,6 +73,14 @@ def load_documents(path: Path) -> list[EbokDocument]:
     except (OSError, ValueError, TypeError, AttributeError):
         logger.warning('Snapshot dokumentów eBOK nieczytelny: %s', path, exc_info=True)
         return []
+
+
+def merge_partial(docs, previous) -> list:
+    """Lista bez pozycji „do zapłaty” (eBOK zwrócił samo archiwum): zachowaj niezapłacone
+    z poprzedniego snapshotu, żeby faktura nie zniknęła z feedu."""
+    seen = {normalize_signature(d.signature) for d in docs}
+    return list(docs) + [d for d in previous
+                         if not d.paid and normalize_signature(d.signature) not in seen]
 
 
 def _issued_iso(issued_on: str) -> Optional[str]:
@@ -105,28 +121,100 @@ def _has_content(path: Path) -> bool:
     return path.is_file() and path.stat().st_size > 0
 
 
-def export(docs, records, payment_state: dict, feed_dir: Path,
-           fetch_pdf: Optional[Callable[[EbokDocument], bytes]] = None,
-           max_downloads: int = 15) -> dict:
-    """Zapisuje `faktury.json` i brakujące PDF-y do `feed_dir`; zwraca liczniki.
-    Pusta `docs` nic nie zapisuje. `EbokLoginBlocked` z `fetch_pdf` propaguje."""
-    counts = {'invoices': 0, 'pdf_copied': 0, 'pdf_downloaded': 0, 'pdf_failed': 0, 'pdf_pending': 0}
-    if not docs:
-        return counts
-    feed_dir = Path(feed_dir)
-    feed_dir.mkdir(parents=True, exist_ok=True)
-
+def _records_by_signature(records) -> dict:
     by_signature: dict = {}
     for rec in records:
         keys = {normalize_signature(rec.get('invoice_number') or ''),
                 invoice_store._doc_signature(rec.get('filename') or '')}
         for key in keys - {''}:
             by_signature.setdefault(key, []).append(rec)
+    return by_signature
 
-    attempts = 0
+
+def _local_pdf(matched: list) -> Optional[Path]:
+    return next((p for p in (Path(r['pdf_path']) for r in matched if r.get('pdf_path'))
+                 if _has_content(p)), None)
+
+
+def _newest_first(docs) -> list:
+    return sorted(docs, key=lambda d: _issued_iso(d.issued_on) or '', reverse=True)
+
+
+def _load_failures(path: Path) -> set:
+    try:
+        return set(json.loads(path.read_text(encoding='utf-8')))
+    except FileNotFoundError:
+        return set()
+    except (OSError, ValueError, TypeError):
+        logger.warning('Eksport faktur: nieczytelna lista nieudanych PDF %s', path, exc_info=True)
+        return set()
+
+
+def download_missing(docs, records, feed_dir: Path, fetch_pdf: Callable[[EbokDocument], bytes],
+                     max_downloads: int = 15) -> dict:
+    """Dociąga z eBOK PDF-y, których nie ma w `feed_dir` ani w lokalnych rekordach.
+    Wcześniej nieudane idą na koniec kolejki, żeby nie zjadały limitu. Błąd sieci, logowania
+    albo kilka porażek z rzędu kończy pobieranie w tym przebiegu; `EbokLoginBlocked` propaguje."""
+    counts = {'pdf_downloaded': 0, 'pdf_failed': 0, 'pdf_pending': 0}
+    feed_dir = Path(feed_dir)
+    feed_dir.mkdir(parents=True, exist_ok=True)
+    by_signature = _records_by_signature(records)
+    failures_path = feed_dir / FAILURES_NAME
+    failures = _load_failures(failures_path)
+
+    queue = []
+    for doc in _newest_first(docs):
+        key = normalize_signature(doc.signature)
+        if (key and doc.pdf_url and doc.amount_gross_pln is not None
+                and not _has_content(feed_dir / f'{key}.pdf')
+                and not _local_pdf(by_signature.get(key, []))):
+            queue.append((key, doc))
+    queue.sort(key=lambda entry: entry[0] in failures)
+
+    attempts = in_row = 0
+    stopped = False
+    try:
+        for key, doc in queue:
+            if stopped or attempts >= max_downloads:
+                counts['pdf_pending'] += 1
+                continue
+            attempts += 1
+            try:
+                _atomic_write(feed_dir / f'{key}.pdf', fetch_pdf(doc))
+            except EbokLoginBlocked:
+                raise
+            except Exception as exc:
+                # Sam typ błędu: treść wyjątków HTTP zawiera URL dokumentu.
+                logger.warning('Eksport faktur: PDF %s nie powiódł się (%s)',
+                               doc.signature, type(exc).__name__)
+                counts['pdf_failed'] += 1
+                in_row += 1
+                outage = isinstance(exc, (EbokLoginFailed, requests.exceptions.RequestException))
+                if not outage:
+                    failures.add(key)
+                stopped = outage or in_row >= MAX_CONSECUTIVE_FAILURES
+            else:
+                counts['pdf_downloaded'] += 1
+                in_row = 0
+                failures.discard(key)
+    finally:
+        if failures or failures_path.exists():
+            _write_json(failures_path, sorted(failures))
+    return counts
+
+
+def export(docs, records, payment_state: dict, feed_dir: Path) -> dict:
+    """Zapisuje `faktury.json` i kopiuje lokalne PDF-y do `feed_dir`; zwraca liczniki.
+    Bez sieci (brakujące PDF-y dociąga `download_missing`). Pusta `docs` nic nie zapisuje."""
+    counts = {'invoices': 0, 'pdf_copied': 0, 'pdf_copy_failed': 0}
+    if not docs:
+        return counts
+    feed_dir = Path(feed_dir)
+    feed_dir.mkdir(parents=True, exist_ok=True)
+    by_signature = _records_by_signature(records)
+
     items = []
-    # Od najnowszych: przy limicie pobrań świeże faktury dostają PDF jako pierwsze.
-    for doc in sorted(docs, key=lambda d: _issued_iso(d.issued_on) or '', reverse=True):
+    for doc in _newest_first(docs):
         if doc.amount_gross_pln is None:
             continue
         key = normalize_signature(doc.signature)
@@ -149,27 +237,15 @@ def export(docs, records, payment_state: dict, feed_dir: Path,
 
         name = f'{key}.pdf'
         target = feed_dir / name
-        if key and not _has_content(target):
+        source = _local_pdf(matched) if key and not _has_content(target) else None
+        if source:
             try:
-                source = next((p for p in (Path(r['pdf_path']) for r in matched if r.get('pdf_path'))
-                               if _has_content(p)), None)
-                if source:
-                    _atomic_write(target, source.read_bytes())
-                    counts['pdf_copied'] += 1
-                elif fetch_pdf and doc.pdf_url:
-                    if attempts >= max_downloads:
-                        counts['pdf_pending'] += 1
-                    else:
-                        attempts += 1
-                        _atomic_write(target, fetch_pdf(doc))
-                        counts['pdf_downloaded'] += 1
-            except EbokLoginBlocked:
-                raise
-            except Exception as exc:
-                # Sam typ błędu: treść wyjątków HTTP zawiera URL dokumentu.
-                logger.warning('Eksport faktur: PDF %s nie powiódł się (%s)',
-                               doc.signature, type(exc).__name__)
-                counts['pdf_failed'] += 1
+                _atomic_write(target, source.read_bytes())
+                counts['pdf_copied'] += 1
+            except OSError:
+                logger.warning('Eksport faktur: kopia PDF %s nie powiodła się',
+                               doc.signature, exc_info=True)
+                counts['pdf_copy_failed'] += 1
         if key and _has_content(target):
             item['pdf'] = name
         items.append(item)

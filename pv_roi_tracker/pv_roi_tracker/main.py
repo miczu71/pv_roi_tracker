@@ -15,6 +15,7 @@ from datetime import date
 import logging
 import os
 import re
+import threading
 from pathlib import Path
 from typing import Optional
 from zoneinfo import ZoneInfo
@@ -415,7 +416,7 @@ def _backup_data() -> None:
                     INVOICE_PATH, INVOICE_LAYOUTS_PATH, RCE_HOURLY_CACHE_PATH,
                     TARIFF_CONFIG_PATH, TARIFF_OVERRIDES_PATH, BATTERY_CONFIG_PATH, BATTERY_HOURS_PATH,
                     TARIFF_SIM_PATH, TARIFF_SETTINGS_PATH, TARIFF_PRICE_CACHE_PATH,
-                    TARIFF_GUARD_PATH, EBOK_STATE_PATH, EBOK_DOCUMENTS_PATH]:
+                    TARIFF_GUARD_PATH, EBOK_STATE_PATH]:
             if src.exists():
                 shutil.copy2(src, BACKUP_SHARE / src.name)
         logger.info('Data backed up to %s', BACKUP_SHARE)
@@ -425,30 +426,48 @@ def _backup_data() -> None:
         _record_job('backup', False, 'backup do /share nie powiódł się')
 
 
-def _export_invoice_feed(docs=None, client=None) -> None:
+_INVOICE_FEED_LOCK = threading.Lock()
+
+
+def _export_invoice_feed(docs=None, client=None, download: bool = False) -> None:
     """Eksport faktur Tauron do /share (invoice_feed). Bez `docs` bierze ostatni snapshot listy
-    eBOK, z `docs` go zapisuje; `client` pozwala dociągnąć brakujące PDF-y. Rzuca tylko
-    EbokLoginBlocked."""
+    eBOK, z `docs` go zapisuje; `download` pozwala `client`-owi dociągnąć brakujące PDF-y.
+    Rzuca tylko EbokLoginBlocked (po zapisaniu feedu)."""
     from . import ebok_client as _ec, invoice_feed, invoice_store, payment_reminders as _pr
+    blocked = None
     try:
-        if docs is None:
-            docs = invoice_feed.load_documents(EBOK_DOCUMENTS_PATH)
-        else:
-            invoice_feed.save_documents(docs, EBOK_DOCUMENTS_PATH)
-        if not docs:
-            return
-        fetch_pdf = (lambda doc: client.download_pdf_any_mode(doc.pdf_url)) if client else None
-        counts = invoice_feed.export(docs, invoice_store.load(INVOICE_PATH).values(),
-                                     _pr.load_payment_state(EBOK_PAYMENT_STATE_PATH),
-                                     INVOICE_FEED_DIR, fetch_pdf=fetch_pdf)
-        detail = ', '.join(f'{name}={value}' for name, value in counts.items())
-        logger.info('Eksport faktur: %s', detail)
-        _record_job('invoice_feed', True, detail)
-    except _ec.EbokLoginBlocked:
-        raise
+        if docs is not None and getattr(client, 'last_unpaid_error', None):
+            docs = invoice_feed.merge_partial(docs, invoice_feed.load_documents(EBOK_DOCUMENTS_PATH))
+        counts = {}
+        if docs and download:
+            try:
+                counts = invoice_feed.download_missing(
+                    docs, invoice_store.load(INVOICE_PATH).values(), INVOICE_FEED_DIR,
+                    lambda doc: client.download_pdf_any_mode(doc.pdf_url))
+            except _ec.EbokLoginBlocked as exc:
+                blocked = exc
+        # Wejścia czytane pod lockiem: wolniejszy eksport nie nadpisze nowszego starymi danymi.
+        with _INVOICE_FEED_LOCK:
+            if docs is None:
+                docs = invoice_feed.load_documents(EBOK_DOCUMENTS_PATH)
+                if not docs and EBOK_DOCUMENTS_PATH.exists():
+                    _record_job('invoice_feed', False, 'nieczytelny snapshot listy eBOK')
+            else:
+                invoice_feed.save_documents(docs, EBOK_DOCUMENTS_PATH)
+            if docs:
+                counts.update(invoice_feed.export(
+                    docs, invoice_store.load(INVOICE_PATH).values(),
+                    _pr.load_payment_state(EBOK_PAYMENT_STATE_PATH), INVOICE_FEED_DIR))
+                detail = ', '.join(f'{name}={value}' for name, value in counts.items())
+                logger.info('Eksport faktur: %s', detail)
+                failed = counts.get('pdf_failed') and not counts.get('pdf_downloaded')
+                _record_job('invoice_feed', not (blocked or failed or counts['pdf_copy_failed']),
+                            detail)
     except Exception:
         logger.exception('Eksport faktur do %s nie powiódł się', INVOICE_FEED_DIR)
         _record_job('invoice_feed', False, 'eksport faktur do /share nie powiódł się')
+    if blocked:
+        raise blocked
 
 
 def main() -> None:
@@ -818,7 +837,8 @@ def main() -> None:
             date_to = _date.today()
             docs = client.list_documents(date_from, date_to)
             result = body(client, docs, state, date_from, date_to)
-            _export_invoice_feed(docs, client)
+            # PDF-y dociąga tylko synchronizacja; dzienny check płatności zostaje lekki.
+            _export_invoice_feed(docs, client, download=job == 'ebok')
             return result
 
         except _ec.EbokLoginBlocked as exc:
