@@ -66,6 +66,8 @@ EBOK_PASSWORD      = os.environ.get('EBOK_PASSWORD', '')
 EBOK_PAYER_ID      = os.environ.get('EBOK_PAYER_ID', '')
 EBOK_STATE_PATH    = Path(os.environ.get('EBOK_STATE_PATH', '/data/ebok_state.json'))
 EBOK_PAYMENT_STATE_PATH = Path(os.environ.get('EBOK_PAYMENT_STATE_PATH', '/data/ebok_payment_state.json'))
+EBOK_DOCUMENTS_PATH    = Path(os.environ.get('EBOK_DOCUMENTS_PATH', '/data/ebok_documents.json'))
+INVOICE_FEED_DIR       = Path(os.environ.get('INVOICE_FEED_DIR', '/share/faktury/tauron'))
 TARIFF_PERIODS_PATH = Path(os.environ.get('TARIFF_PERIODS_PATH', '/data/tariff_periods.json'))
 TARIFF_INVOICE_NOTIFIED_PATH = Path(os.environ.get('TARIFF_INVOICE_NOTIFIED_PATH', '/data/tariff_invoice_notified.json'))
 TARIFF_GUARD_PATH = Path(os.environ.get('TARIFF_GUARD_PATH', '/data/tariff_guard.json'))
@@ -413,7 +415,7 @@ def _backup_data() -> None:
                     INVOICE_PATH, INVOICE_LAYOUTS_PATH, RCE_HOURLY_CACHE_PATH,
                     TARIFF_CONFIG_PATH, TARIFF_OVERRIDES_PATH, BATTERY_CONFIG_PATH, BATTERY_HOURS_PATH,
                     TARIFF_SIM_PATH, TARIFF_SETTINGS_PATH, TARIFF_PRICE_CACHE_PATH,
-                    TARIFF_GUARD_PATH, EBOK_STATE_PATH]:
+                    TARIFF_GUARD_PATH, EBOK_STATE_PATH, EBOK_DOCUMENTS_PATH]:
             if src.exists():
                 shutil.copy2(src, BACKUP_SHARE / src.name)
         logger.info('Data backed up to %s', BACKUP_SHARE)
@@ -421,6 +423,32 @@ def _backup_data() -> None:
     except Exception:
         logger.exception('Backup failed')
         _record_job('backup', False, 'backup do /share nie powiódł się')
+
+
+def _export_invoice_feed(docs=None, client=None) -> None:
+    """Eksport faktur Tauron do /share (invoice_feed). Bez `docs` bierze ostatni snapshot listy
+    eBOK, z `docs` go zapisuje; `client` pozwala dociągnąć brakujące PDF-y. Rzuca tylko
+    EbokLoginBlocked."""
+    from . import ebok_client as _ec, invoice_feed, invoice_store, payment_reminders as _pr
+    try:
+        if docs is None:
+            docs = invoice_feed.load_documents(EBOK_DOCUMENTS_PATH)
+        else:
+            invoice_feed.save_documents(docs, EBOK_DOCUMENTS_PATH)
+        if not docs:
+            return
+        fetch_pdf = (lambda doc: client.download_pdf_any_mode(doc.pdf_url)) if client else None
+        counts = invoice_feed.export(docs, invoice_store.load(INVOICE_PATH).values(),
+                                     _pr.load_payment_state(EBOK_PAYMENT_STATE_PATH),
+                                     INVOICE_FEED_DIR, fetch_pdf=fetch_pdf)
+        detail = ', '.join(f'{name}={value}' for name, value in counts.items())
+        logger.info('Eksport faktur: %s', detail)
+        _record_job('invoice_feed', True, detail)
+    except _ec.EbokLoginBlocked:
+        raise
+    except Exception:
+        logger.exception('Eksport faktur do %s nie powiódł się', INVOICE_FEED_DIR)
+        _record_job('invoice_feed', False, 'eksport faktur do /share nie powiódł się')
 
 
 def main() -> None:
@@ -639,6 +667,7 @@ def main() -> None:
                 logger.info('Invoice %d-%02d ingested (reconciled=%s)',
                             data.year, data.month, reconciled)
         poll_and_publish()
+        _export_invoice_feed()
 
     _web.set_invoice_reconcile_callback(_invoice_reconcile)
 
@@ -669,6 +698,7 @@ def main() -> None:
             historic_store.restore_month(record['year'], record['month'],
                                          record['pre_reconcile'], HISTORIC_PATH)
         poll_and_publish()
+        _export_invoice_feed()
         return record or {}
 
     _web.set_invoice_remove_callback(_invoice_remove)
@@ -719,6 +749,7 @@ def main() -> None:
         auto_promoted = _retry_stubs()
 
         poll_and_publish()
+        _export_invoice_feed()
         return {'ok': True, 'learned_fields': learned_fields, 'reconciled': reconciled,
                 'auto_promoted': auto_promoted}
 
@@ -786,7 +817,9 @@ def main() -> None:
             date_from = EBOK_DATE_FROM
             date_to = _date.today()
             docs = client.list_documents(date_from, date_to)
-            return body(client, docs, state, date_from, date_to)
+            result = body(client, docs, state, date_from, date_to)
+            _export_invoice_feed(docs, client)
+            return result
 
         except _ec.EbokLoginBlocked as exc:
             blocked_until = (_dt.now() + _td(hours=24)).isoformat()
@@ -2048,6 +2081,7 @@ def main() -> None:
     logger.info('PV ROI Tracker v%s started — poll every %d min', __version__, POLL_INTERVAL)
 
     _backup_data()   # ensure /share copy is current on every start
+    _export_invoice_feed()
 
     # Startup: drop empty placeholder rows for months that haven't happened yet
     # (e.g. left over from a CSV import that pre-seeded a full calendar year) —
