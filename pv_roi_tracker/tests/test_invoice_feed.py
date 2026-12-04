@@ -277,6 +277,112 @@ def test_partial_list_keeps_unpaid_documents_from_snapshot():
     assert [(d.signature, d.paid) for d in merged] == [(SIG3, True), (SIG, False)]
 
 
+# ── kwota z blankietu PDF, gdy rekordy nie uzgadniają się z brutto ─────────
+
+def _pdf(*lines):
+    """Minimalny jednostronicowy PDF z liniami tekstu (Helvetica, WinAnsi)."""
+    ops = b''.join(b'BT /F1 10 Tf 40 %d Td (%s) Tj ET\n' % (700 - 20 * i, line.encode('cp1252'))
+                   for i, line in enumerate(lines))
+    objects = [b'<< /Type /Catalog /Pages 2 0 R >>',
+               b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+               b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R '
+               b'/Resources << /Font << /F1 5 0 R >> >> >>',
+               b'<< /Length %d >>\nstream\n%s\nendstream' % (len(ops), ops),
+               b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>']
+    out, offsets = b'%PDF-1.4\n', []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b'%d 0 obj\n%s\nendobj\n' % (number, body)
+    xref = len(out)
+    out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(objects) + 1)
+    out += b''.join(b'%010d 00000 n \n' % offset for offset in offsets)
+    return out + (b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n'
+                  % (len(objects) + 1, xref))
+
+
+def _feed_pdf(tmp_path, data):
+    (tmp_path / 'feed').mkdir(exist_ok=True)
+    (tmp_path / 'feed' / PDF_NAME).write_bytes(data)
+
+
+@pytest.mark.parametrize('line, gross, amount', [
+    ('Do zapłaty PLN ***40,00***'.replace('ł', 'ø'), 100.0, 40.0),   # pypdf psuje „ł”
+    ('Do zaplaty PLN *** 1 234,56 ***', 2000.0, 1234.56),
+    ('Do zaplaty PLN ***1\xa0234,56***', 2000.0, 1234.56),
+])
+def test_unreconciled_amount_taken_from_pdf_slip(tmp_path, line, gross, amount):
+    _feed_pdf(tmp_path, _pdf(line))
+    item = _only(tmp_path, [_doc(gross=gross)], [_rec(due=60.0, used=10.0)])
+    assert (item['kwota'], item['brutto'], item['do_zaplaty'], item['status']) \
+        == (amount, gross, amount, 'nieoplacona')
+
+
+def test_slip_read_from_record_pdf_on_first_export(tmp_path):
+    src = tmp_path / 'src.pdf'
+    src.write_bytes(_pdf('Do zaplaty PLN ***40,00***', 'Do zaplaty PLN ***40,00***'))
+    item = _only(tmp_path, [_doc()], [_rec(pdf_path=str(src))])
+    assert (item['kwota'], item['brutto'], item['pdf']) == (40.0, 100.0, PDF_NAME)
+
+
+def test_slip_read_from_record_pdf_when_copy_fails(tmp_path, monkeypatch):
+    src = tmp_path / 'src.pdf'
+    src.write_bytes(_pdf('Do zaplaty PLN ***40,00***'))
+    real = invoice_feed._atomic_write
+
+    def write(path, data):
+        if path.suffix == '.pdf':
+            raise OSError('dysk')
+        real(path, data)
+
+    monkeypatch.setattr(invoice_feed, '_atomic_write', write)
+    item = _only(tmp_path, [_doc()], [_rec(pdf_path=str(src))])
+    assert item['kwota'] == 40.0 and 'pdf' not in item
+
+
+def test_paid_document_with_slip_has_nothing_to_pay(tmp_path):
+    _feed_pdf(tmp_path, _pdf('Do zaplaty PLN ***40,00***'))
+    item = _only(tmp_path, [_doc(paid=True)])
+    assert (item['kwota'], item['do_zaplaty'], item['status']) == (40.0, 0, 'oplacona')
+
+
+@pytest.mark.parametrize('lines', [
+    ('Faktura bez blankietu',),
+    ('Do zaplaty PLN ***0,00***',),
+    ('Do zaplaty PLN ***100,00***',),
+    ('Do zaplaty PLN ***150,00***',),
+    ('Do zaplaty PLN ***40,00***', 'Do zaplaty PLN ***50,00***'),
+])
+def test_unusable_slip_keeps_gross(tmp_path, lines):
+    _feed_pdf(tmp_path, _pdf(*lines))
+    item = _only(tmp_path, [_doc()])
+    assert item['kwota'] == 100.0 and 'brutto' not in item
+
+
+def test_broken_pdf_keeps_gross_and_warns_without_content(tmp_path, caplog):
+    _feed_pdf(tmp_path, b'to nie jest PDF TAJNE')
+    with caplog.at_level('WARNING', logger=invoice_feed.__name__):
+        item = _only(tmp_path, [_doc()])
+    assert item['kwota'] == 100.0 and 'brutto' not in item
+    own = [r for r in caplog.records if r.name == invoice_feed.__name__]
+    assert [r.levelname for r in own] == ['WARNING'] and SIG in own[0].getMessage()
+    assert own[0].exc_info is None and 'TAJNE' not in own[0].getMessage()
+
+
+@pytest.mark.parametrize('gross, records, amount', [
+    (100.0, [_rec(due=60.0, used=40.0)], 60.0),
+    (100.0, [_rec(due=100.0, used=0.0)], 100.0),
+    (0.0, [], 0.0),
+    (-25.5, [], -25.5),
+])
+def test_pdf_not_read_when_amount_is_known(tmp_path, monkeypatch, gross, records, amount):
+    read = []
+    monkeypatch.setattr(invoice_feed.invoice_parser, '_extract_text',
+                        lambda data: read.append(data) or 'Do zaplaty PLN ***1,00***')
+    _feed_pdf(tmp_path, _pdf('Do zaplaty PLN ***1,00***'))
+    assert _only(tmp_path, [_doc(gross=gross)], records)['kwota'] == amount
+    assert read == []
+
+
 # ── spięcie w main ─────────────────────────────────────────────────────────
 
 def _patch_main(monkeypatch, tmp_path):

@@ -1,7 +1,8 @@
 """Eksport faktur Tauron do /share dla magazynu faktur w Budżecie.
 
 Źródłem prawdy o dokumentach jest lista z eBOK (`EbokDocument`); zaimportowane rekordy
-`invoice_store` dają kwotę przelewu po depozycie prosumenckim, okres i PDF. Wynik:
+`invoice_store` dają kwotę przelewu po depozycie prosumenckim, okres i PDF (gdy rekordy nie
+uzgadniają się z brutto, kwota pochodzi z blankietu w PDF). Wynik:
 `<feed_dir>/faktury.json` i obok PDF-y.
 """
 from __future__ import annotations
@@ -9,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import tempfile
 from dataclasses import asdict
 from datetime import date, datetime
@@ -17,7 +19,7 @@ from typing import Callable, Optional
 
 import requests
 
-from . import invoice_store
+from . import invoice_parser, invoice_store
 from .ebok_client import (EbokDocument, EbokLoginBlocked, EbokLoginFailed, _parse_date,
                           normalize_signature)
 
@@ -28,6 +30,8 @@ FEED_NAME = 'faktury.json'
 FAILURES_NAME = '.pdf_failures.json'
 MAX_CONSECUTIVE_FAILURES = 3
 _AMOUNT_TOLERANCE = 0.02
+# „Do zapłaty PLN ***123,45***” z blankietu; „.” za „ł”, bo pypdf psuje polskie znaki.
+_SLIP_AMOUNT = re.compile(r'Do\s+zap.aty\s+PLN\s*\*{3}\s*(\d[\d \xa0\u202f]*,\d{2})\s*\*{3}', re.I)
 
 
 def _atomic_write(path: Path, data: bytes) -> None:
@@ -104,8 +108,9 @@ def _period(records: list) -> Optional[tuple]:
     return min(r[0] for r in ranges).isoformat(), max(r[1] for r in ranges).isoformat()
 
 
-def _transfer_amount(gross: float, records: list) -> float:
-    """Kwota przelewu: brutto z eBOK bywa częściowo pokryte depozytem prosumenckim."""
+def _transfer_amount(gross: float, records: list) -> Optional[float]:
+    """Kwota przelewu: brutto z eBOK bywa częściowo pokryte depozytem prosumenckim.
+    None, gdy brutto > 0, a żadna grupa rekordów się z nim nie uzgadnia."""
     if gross > 0:
         parts = [(r['amount_due_pln'], r.get('deposit_used_pln') or 0.0) for r in records
                  if r.get('doc_type', 'rozliczeniowa') == 'rozliczeniowa'
@@ -114,7 +119,21 @@ def _transfer_amount(gross: float, records: list) -> float:
         for group in [[part] for part in parts] + ([parts] if parts else []):
             if abs(sum(due + used for due, used in group) - gross) < _AMOUNT_TOLERANCE:
                 return round(sum(due for due, _ in group), 2)
+        return None
     return gross
+
+
+def _slip_amount(path: Path, signature: str) -> Optional[float]:
+    """Kwota z blankietu w PDF; None, gdy brak, kilka różnych albo PDF nieczytelny."""
+    try:
+        text = invoice_parser._extract_text(path.read_bytes())
+    except Exception as exc:
+        # Sam typ błędu: treść wyjątku parsera może cytować zawartość PDF.
+        logger.warning('Eksport faktur: odczyt PDF %s nie powiódł się (%s)',
+                       signature, type(exc.__cause__ or exc).__name__)
+        return None
+    amounts = {float(re.sub(r'\s', '', raw).replace(',', '.')) for raw in _SLIP_AMOUNT.findall(text)}
+    return amounts.pop() if len(amounts) == 1 else None
 
 
 def _has_content(path: Path) -> bool:
@@ -220,7 +239,24 @@ def export(docs, records, payment_state: dict, feed_dir: Path) -> dict:
         key = normalize_signature(doc.signature)
         matched = by_signature.get(key, [])
         gross = round(doc.amount_gross_pln, 2)
+        name = f'{key}.pdf'
+        target = feed_dir / name
+        source = _local_pdf(matched) if key and not _has_content(target) else None
+        if source:
+            try:
+                _atomic_write(target, source.read_bytes())
+                counts['pdf_copied'] += 1
+            except OSError:
+                logger.warning('Eksport faktur: kopia PDF %s nie powiodła się',
+                               doc.signature, exc_info=True)
+                counts['pdf_copy_failed'] += 1
+        has_pdf = bool(key) and _has_content(target)
+
         amount = _transfer_amount(gross, matched)
+        if amount is None:
+            pdf = target if has_pdf else _local_pdf(matched)
+            slip = _slip_amount(pdf, doc.signature) if pdf else None
+            amount = slip if slip is not None and 0 < slip < gross else gross
         paid = bool(doc.paid or (payment_state.get(doc.signature) or {}).get('paid') or amount <= 0)
 
         item = {'numer': doc.signature,
@@ -235,18 +271,7 @@ def export(docs, records, payment_state: dict, feed_dir: Path) -> dict:
         if period:
             item['okres_od'], item['okres_do'] = period
 
-        name = f'{key}.pdf'
-        target = feed_dir / name
-        source = _local_pdf(matched) if key and not _has_content(target) else None
-        if source:
-            try:
-                _atomic_write(target, source.read_bytes())
-                counts['pdf_copied'] += 1
-            except OSError:
-                logger.warning('Eksport faktur: kopia PDF %s nie powiodła się',
-                               doc.signature, exc_info=True)
-                counts['pdf_copy_failed'] += 1
-        if key and _has_content(target):
+        if has_pdf:
             item['pdf'] = name
         items.append(item)
 
