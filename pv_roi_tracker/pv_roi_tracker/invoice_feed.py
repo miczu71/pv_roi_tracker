@@ -132,7 +132,7 @@ def _slip_amount(path: Path, signature: str) -> Optional[float]:
         logger.warning('Eksport faktur: odczyt PDF %s nie powiódł się (%s)',
                        signature, type(exc.__cause__ or exc).__name__)
         return None
-    amounts = {float(re.sub(r'\s', '', raw).replace(',', '.')) for raw in _SLIP_AMOUNT.findall(text)}
+    amounts = {invoice_parser._n(re.sub(r'\s', '', raw)) for raw in _SLIP_AMOUNT.findall(text)}
     return amounts.pop() if len(amounts) == 1 else None
 
 
