@@ -351,6 +351,7 @@ def test_paid_document_with_slip_has_nothing_to_pay(tmp_path):
     ('Do zaplaty PLN ***100,00***',),
     ('Do zaplaty PLN ***150,00***',),
     ('Do zaplaty PLN ***40,00***', 'Do zaplaty PLN ***50,00***'),
+    ('Do zaplaty PLN ***40,00***',) * 4,   # kilka blankietów o tej samej kwocie (raty)
 ])
 def test_unusable_slip_keeps_gross(tmp_path, lines):
     _feed_pdf(tmp_path, _pdf(*lines))

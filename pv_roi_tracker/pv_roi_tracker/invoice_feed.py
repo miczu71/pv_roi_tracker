@@ -30,6 +30,7 @@ FEED_NAME = 'faktury.json'
 FAILURES_NAME = '.pdf_failures.json'
 MAX_CONSECUTIVE_FAILURES = 3
 _AMOUNT_TOLERANCE = 0.02
+_SLIP_PARTS = 2  # jeden blankiet: odcinek i potwierdzenie
 # „Do zapłaty PLN ***123,45***” z blankietu; „.” za „ł”, bo pypdf psuje polskie znaki.
 _SLIP_AMOUNT = re.compile(r'Do\s+zap.aty\s+PLN\s*\*{3}\s*(\d[\d \xa0\u202f]*,\d{2})\s*\*{3}', re.I)
 
@@ -124,7 +125,8 @@ def _transfer_amount(gross: float, records: list) -> Optional[float]:
 
 
 def _slip_amount(path: Path, signature: str) -> Optional[float]:
-    """Kwota z blankietu w PDF; None, gdy brak, kilka różnych albo PDF nieczytelny."""
+    """Kwota z blankietu w PDF; None, gdy brak, kilka różnych, więcej niż jeden blankiet
+    (odcinek i potwierdzenie) albo PDF nieczytelny."""
     try:
         text = invoice_parser._extract_text(path.read_bytes())
     except Exception as exc:
@@ -132,8 +134,9 @@ def _slip_amount(path: Path, signature: str) -> Optional[float]:
         logger.warning('Eksport faktur: odczyt PDF %s nie powiódł się (%s)',
                        signature, type(exc.__cause__ or exc).__name__)
         return None
-    amounts = {invoice_parser._n(re.sub(r'\s', '', raw)) for raw in _SLIP_AMOUNT.findall(text)}
-    return amounts.pop() if len(amounts) == 1 else None
+    found = _SLIP_AMOUNT.findall(text)
+    amounts = {invoice_parser._n(re.sub(r'\s', '', raw)) for raw in found}
+    return amounts.pop() if len(found) <= _SLIP_PARTS and len(amounts) == 1 else None
 
 
 def _has_content(path: Path) -> bool:
@@ -256,7 +259,11 @@ def export(docs, records, payment_state: dict, feed_dir: Path) -> dict:
         if amount is None:
             pdf = target if has_pdf else _local_pdf(matched)
             slip = _slip_amount(pdf, doc.signature) if pdf else None
-            amount = slip if slip is not None and 0 < slip < gross else gross
+            if slip is not None and 0 < slip < gross:
+                amount = slip
+                logger.info('Eksport faktur: %s – kwota z blankietu w PDF', doc.signature)
+            else:
+                amount = gross
         paid = bool(doc.paid or (payment_state.get(doc.signature) or {}).get('paid') or amount <= 0)
 
         item = {'numer': doc.signature,
