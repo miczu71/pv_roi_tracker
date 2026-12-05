@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.64.2] - 2026-12-05
+
+- Ikona w pasku bocznym HA: `fav:solar-power` zamiast `mdi:solar-power-variant`. Wymaga własnego zestawu ikon `fav:` w Home Assistant; bez niego pozycja menu nie ma ikony.
+
 ## [0.64.1] — 2026-12-05
 
 ### Naprawione
