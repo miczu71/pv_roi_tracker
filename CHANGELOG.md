@@ -4,9 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.64.1] — 2026-12-05
+
 ### Naprawione
 - Eksport faktur Tauron: gdy kwoty z zaimportowanych rekordów nie uzgadniają się z brutto z eBOK, kwota przelewu
-  pochodzi z blankietu „Do zapłaty” w lokalnym PDF (jeśli jest niższa od brutto), zamiast samego brutto.
+  pochodzi z blankietu „Do zapłaty” w lokalnym PDF (jeśli jest niższa od brutto; przy kilku blankietach zostaje brutto), zamiast samego brutto.
 
 ## [0.64.0] — 2026-12-04
 
