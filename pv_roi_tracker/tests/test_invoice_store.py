@@ -816,3 +816,86 @@ def test_snapshot_and_merge_fields_include_zones():
     from pv_roi_tracker import historic_store, rebase
     for fields in (invoice_store._SNAPSHOT_FIELDS, historic_store._RECONCILE_FIELDS, rebase._MERGE_FIELDS):
         assert 'purchased_kwh_zones' in fields
+
+
+# ── effective_by_month: settlements (miesiąc z kilkoma fakturami) ────────────
+
+def _bill(number, period, used, previous=None, **extra) -> InvoiceData:
+    from dataclasses import replace
+    return replace(_data(2026, 11), invoice_number=number, billing_period_raw=period,
+                   deposit_used_pln=used,
+                   deposit_previous_pln=used if previous is None else previous, **extra)
+
+
+def _corr(number, corrects, used) -> InvoiceData:
+    from dataclasses import replace
+    return replace(_data(2026, 11), doc_type='korekta', invoice_number=number,
+                   corrects_number=corrects, deposit_used_pln=used)
+
+
+def _three_bills(store_path):
+    for data in (_bill('F/0001/26', '01.11.2026 - 02.11.2026', 12.34),
+                 _bill('F/0002/26', '03.11.2026 - 18.11.2026', 101.11),
+                 _bill('F/0003/26', '19.11.2026 - 30.11.2026', 150.00)):
+        invoice_store.upsert(data, path=store_path)
+
+
+def _eff_nov(store_path):
+    return invoice_store.effective_by_month(invoice_store.load(store_path))['2026-11']
+
+
+def test_settlements_list_all_bills_chronologically_with_total(store_path):
+    _three_bills(store_path)
+    nov = _eff_nov(store_path)
+    assert [s['invoice_number'] for s in nov['settlements']] == ['F/0001/26', 'F/0002/26', 'F/0003/26']
+    assert nov['settlements'][-1]['key'] == '2026-11'
+    assert set(nov['settlements'][0]) == {
+        'key', 'invoice_number', 'billing_period_raw', 'deposit_previous_pln', 'deposit_used_pln',
+        'energy_sale_gross_pln', 'trade_fee_gross_pln', 'deposit_capped', 'imported_kwh'}
+    assert nov['deposit_used_total_pln'] == pytest.approx(263.45)
+    assert nov['deposit_used_pln'] == pytest.approx(150.00)     # pole główne bez zmian
+
+
+def test_settlements_bill_without_date_goes_last(store_path):
+    invoice_store.upsert(_bill('F/0001/26', None, 10.0), path=store_path)
+    invoice_store.upsert(_bill('F/0002/26', '19.11.2026 - 30.11.2026', 20.0), path=store_path)
+    assert [s['invoice_number'] for s in _eff_nov(store_path)['settlements']] == [
+        'F/0002/26', 'F/0001/26']
+
+
+def test_settlements_correction_applies_only_to_corrected_part(store_path):
+    _three_bills(store_path)
+    invoice_store.upsert(_corr('K/0001/26', 'F/0002/26', 100.0), path=store_path)
+    nov = _eff_nov(store_path)
+    assert [s['deposit_used_pln'] for s in nov['settlements']] == [12.34, 100.0, 150.00]
+    assert nov['deposit_used_total_pln'] == pytest.approx(262.34)
+
+
+def test_settlements_correction_chain_resolves_to_part(store_path):
+    _three_bills(store_path)
+    invoice_store.upsert(_corr('K/0001/26', 'F/0001/26', 12.0), path=store_path)
+    invoice_store.upsert(_corr('K/0002/26', 'K/0001/26', 11.0), path=store_path)
+    nov = _eff_nov(store_path)
+    assert [s['deposit_used_pln'] for s in nov['settlements']] == [11.0, 101.11, 150.00]
+
+
+def test_settlements_unmatched_correction_not_applied_in_multi_bill_month(store_path):
+    _three_bills(store_path)
+    invoice_store.upsert(_corr('K/0001/26', 'F/9999/26', 1.0), path=store_path)
+    assert _eff_nov(store_path)['deposit_used_total_pln'] == pytest.approx(263.45)
+
+
+def test_settlements_single_bill_month_keeps_current_correction_overlay(store_path):
+    invoice_store.upsert(_bill('F/0003/26', '01.11.2026 - 30.11.2026', 150.00), path=store_path)
+    invoice_store.upsert(_corr('K/0001/26', None, 150.0), path=store_path)
+    nov = _eff_nov(store_path)
+    assert nov['deposit_used_pln'] == pytest.approx(150.0)
+    assert [s['deposit_used_pln'] for s in nov['settlements']] == [150.0]
+    assert nov['deposit_used_total_pln'] == pytest.approx(150.0)
+
+
+def test_settlements_total_none_when_no_bill_has_value(store_path):
+    invoice_store.upsert(_data(), path=store_path)
+    eff = invoice_store.effective_by_month(invoice_store.load(store_path))
+    assert eff['2025-10']['deposit_used_total_pln'] is None
+    assert len(eff['2025-10']['settlements']) == 1

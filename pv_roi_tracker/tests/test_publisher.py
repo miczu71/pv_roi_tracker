@@ -304,3 +304,37 @@ def test_publish_tariff_dynamic_rozlaczony_false():
     pub._connected = False
     assert pub.publish_tariff_dynamic({'dyn_a': {'price': 1.0, 'attributes': {}}}) is False
     pub._client.publish.assert_not_called()
+
+
+# ── symulacja depozytu (następna faktura + zasilenie bieżącego miesiąca) ─────
+
+_DEPOSIT_SIM_SENSORS = {
+    'deposit_next_invoice_use': 'PV Deposit Next Invoice Use',
+    'deposit_after_next_invoice': 'PV Deposit After Next Invoice',
+    'deposit_month_accrual_est': 'PV Deposit Month Accrual Est',
+}
+
+
+def test_deposit_sim_sensory_sa_zadeklarowane_jako_monetary_pln():
+    for slug, name in _DEPOSIT_SIM_SENSORS.items():
+        s = _sensor(slug)
+        assert (s.name, s.unit, s.device_class, s.state_class) == (name, 'PLN', 'monetary', None)
+        assert s.icon.startswith('mdi:')
+
+
+def test_publish_roi_publikuje_sensory_symulacji_depozytu(result):
+    pub = _pub_connected()
+    pub.publish_roi(result, extra_values={'deposit_next_invoice_use': 12.34,
+                                          'deposit_after_next_invoice': 0.0,
+                                          'deposit_month_accrual_est': 56.7})
+    sent = {c.args[0]: c.args[1] for c in pub._client.publish.call_args_list}
+    values = {slug: next(v for t, v in sent.items() if t.endswith(f'/{slug}/state'))
+              for slug in _DEPOSIT_SIM_SENSORS}
+    assert values == {'deposit_next_invoice_use': '12.34',
+                      'deposit_after_next_invoice': '0.0',
+                      'deposit_month_accrual_est': '56.7'}
+
+
+def test_deposit_sim_sensory_bez_wartosci_to_none(result):
+    for slug in _DEPOSIT_SIM_SENSORS:
+        assert _render_value(_sensor(slug), result) == 'None'

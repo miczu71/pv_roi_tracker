@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.65.0] — 2026-12-12
+
+### Dodane
+- Faktury → Depozyt: karta „Symulacja depozytu w Tauronie” — następna faktura (ile depozytu zdejmie i ile zostanie),
+  bilans sezonu od ostatniego zimowego wyzerowania, tabela cienia (symulacja wobec faktur) i dzienna linia salda
+  („W Tauronie” i „Wypracowane”) za 12 miesięcy. Wartości z niepublikowanej jeszcze ceny są oznaczone jako szacunek
+  albo niepełne.
+- Trzy sensory: `sensor.pv_roi_tracker_pv_deposit_next_invoice_use`, `..._pv_deposit_after_next_invoice`,
+  `..._pv_deposit_month_accrual_est` (PLN).
+- `/api/data` → `deposit.shadow`, `deposit.next_invoice`, `deposit.season`, `deposit.daily`.
+
+### Naprawione
+- Miesiąc z kilkoma fakturami (np. po zmianie taryfy) zdejmuje z księgi depozytu sumę ze wszystkich faktur, a nie
+  tylko z jednej; saldo modelu było przez to zawyżone.
+- Kafel „Saldo depozytu” w podsumowaniu faktur pokazuje saldo, a pod nim kwotę zdjętą w ostatnim miesiącu.
+
 ## [0.64.2] - 2026-12-05
 
 - Ikona w pasku bocznym HA: `fav:solar-power` zamiast `mdi:solar-power-variant`. Wymaga własnego zestawu ikon `fav:` w Home Assistant; bez niego pozycja menu nie ma ikony.

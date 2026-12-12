@@ -25,18 +25,29 @@ previous — Tauron zwykle konsumuje cały depozyt na tej samej fakturze)
 + nieskalowane zasilenia z falownika za miesiące eksportu jeszcze
 niezaksięgowane (miesiące > miesiąc_faktury − L, z bieżącym częściowym).
 Strukturę wiekową partii skalujemy proporcjonalnie do tego szacunku.
+
+Symulacja Taurona (obok ledgera, bez przedawnienia): cień księgi per faktura
+(start 0, zerowany do faktury na każdej potwierdzonej), prognoza następnej
+faktury, bilans sezonu od ostatniego zimowego dołka i linia dzienna.
 """
 from __future__ import annotations
 
+import calendar
+import logging
+import re
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from math import log
-from statistics import mean, median
+from statistics import mean, median, median_low
 from typing import Optional
 
 from dateutil.relativedelta import relativedelta
 
+from .invoice_store import _period_range
 from .models import MonthlyRecord
+
+logger = logging.getLogger(__name__)
 
 REFUND_CAP_DEFAULT = 0.20   # RCEm; 0.30 przy rozliczeniu godzinowym RCE
 EXPIRY_MONTHS = 12
@@ -48,6 +59,11 @@ _MIN_LAG_SAMPLES = 4        # min. par implied↔accrued do detekcji lagu
 _LAG_WINDOW = 6             # detekcja na ostatnich parach — liczy się bieżący rytm
                             # księgowania, nie historia (stare miesiące z nasyconym
                             # depozytem i zbiorczymi księgowaniami zaśmiecają średnią)
+_ISSUE_DELAY_DAYS = 10      # brak daty wystawienia → tyle dni po końcu okresu faktury
+_ISSUE_SAMPLES = 6          # tyle ostatnich faktur wyznacza typowy dzień wystawienia
+_TROUGH_MONTHS = (12, 1, 2, 3, 4)
+_TROUGH_MAX_PLN = 1.0       # saldo po fakturze poniżej tego = depozyt wyzerowany
+_SEASON_FALLBACK_MONTH = 3
 
 
 @dataclass
@@ -92,6 +108,11 @@ class DepositResult:
     # Patrz docs/ROADMAP_DEPOSIT.md, Wynik Etapu 1 (28.09.2026).
     verified_months: int = 0
     total_months: int = 0
+    # Symulacja Taurona (daty jako 'YYYY-MM-DD' — całość idzie przez asdict do JSON)
+    shadow: list = field(default_factory=list)     # wiersz na fakturę, patrz _shadow_ledger
+    next_invoice: Optional[dict] = None            # None bez żadnej faktury
+    season: Optional[dict] = None
+    daily: Optional[list] = None                   # [{date, tauron, earned}]; None bez daily_export
 
 
 def _ym_str(d: date) -> str:
@@ -149,12 +170,260 @@ def _seasonal_factors(values: list[tuple[int, float]]) -> dict[int, float]:
     return {m: means.get(m, overall) / overall for m in range(1, 13)}
 
 
+def _r2(v: Optional[float]) -> Optional[float]:
+    return None if v is None else round(v, 2)
+
+
+def _settlement_list(invoice_data: dict) -> list[tuple[str, dict]]:
+    """[(miesiąc rozliczeniowy, faktura)] chronologicznie, z częściami miesiąca."""
+    out: list[tuple[str, dict]] = []
+    for mk in sorted(invoice_data):
+        rec = invoice_data[mk]
+        if not re.fullmatch(r'\d{4}-\d{2}', mk) or not isinstance(rec, dict):
+            continue
+        out.extend((mk, s) for s in rec.get('settlements') or [{**rec, 'key': mk}])
+    return out
+
+
+def _shadow_ledger(settlements: list, accrued_by_ym: dict, lag: int) -> list[dict]:
+    """Cień księgi Taurona. `available` i `used_shadow` to stan cienia PRZED
+    zerowaniem do faktury (prognoza, którą faktura weryfikuje); `drift` =
+    available − saldo z faktury; `diff` = used_shadow − used_invoice."""
+    rows: list[dict] = []
+    balance = 0.0
+    posted: Optional[str] = None     # ostatni zaksięgowany miesiąc eksportu
+    for mk, inv in settlements:
+        target = _ym_shift(mk, -lag)
+        accrued = 0.0
+        if posted is None:
+            accrued = accrued_by_ym.get(target, 0.0)
+            posted = target
+        elif target > posted:
+            accrued = sum(v for ym, v in accrued_by_ym.items() if posted < ym <= target)
+            posted = target
+        available = round(balance + accrued, 2)
+
+        previous = inv.get('deposit_previous_pln')
+        used = inv.get('deposit_used_pln')
+        sale = inv.get('energy_sale_gross_pln')
+        fee = inv.get('trade_fee_gross_pln')
+        skipped = 'brak_pol_depozytu' if previous is None and used is None else None
+        cap = used_shadow = diff = drift = None
+        snapped = False
+        start = available
+        if skipped is None:
+            if sale is not None and fee is not None:
+                cap = round(max(0.0, sale - fee), 2)
+                used_shadow = round(min(available, cap), 2)
+                if used is not None:
+                    diff = round(used_shadow - used, 2)
+            if inv.get('deposit_capped') is False and previous is not None:
+                drift = round(available - previous, 2)
+                start = previous
+                snapped = True
+        balance = round(max(0.0, start - (used or 0.0)), 2)
+
+        rows.append({
+            'ym': mk,
+            'key': inv.get('key'),
+            'invoice_number': inv.get('invoice_number'),
+            'billing_period_raw': inv.get('billing_period_raw'),
+            'accrued': round(accrued, 2),
+            'available': available,
+            'cap': cap,
+            'used_shadow': used_shadow,
+            'used_invoice': used,
+            'diff': diff,
+            'snapped': snapped,
+            'drift': drift,
+            'after': balance,
+            'skipped': skipped,
+        })
+    return rows
+
+
+def _billing_issue_dates(settlements: list, issue_dates: dict) -> dict:
+    """Daty wystawienia tylko faktur rozliczeniowych (po jednej na miesiąc); bez żadnego
+    dopasowania numerów — wszystkie znane daty."""
+    numbers = {mk: inv.get('invoice_number') for mk, inv in settlements}
+    own = {n: issue_dates[n] for n in numbers.values() if n in issue_dates}
+    return own or issue_dates
+
+
+def _expected_issue(billing_ym: str, issue_dates: dict) -> Optional[str]:
+    """Typowy dzień wystawienia (mediana dolna) w miesiącu po rozliczeniowym."""
+    recent = sorted(issue_dates.values())[-_ISSUE_SAMPLES:]
+    if not recent:
+        return None
+    ym = _ym_shift(billing_ym, 1)
+    y, m = int(ym[:4]), int(ym[5:7])
+    day = min(median_low(d.day for d in recent), calendar.monthrange(y, m)[1])
+    return date(y, m, day).isoformat()
+
+
+def _unposted(accrued_by_ym: dict, cutoff_ym: str, current_ym: str,
+              curr_accrual: Optional[float]) -> float:
+    """Zasilenia z miesięcy po `cutoff_ym`, z bieżącym (szacunkiem) włącznie."""
+    total = sum(v for ym, v in accrued_by_ym.items() if ym > cutoff_ym)
+    if current_ym > cutoff_ym:
+        total += curr_accrual or 0.0
+    return total
+
+
+def _next_invoice(
+    shadow: list, settlements: list, records: list, accrued_by_ym: dict, lag: int,
+    today: date, curr_accrual: Optional[float], issue_dates: dict,
+) -> Optional[dict]:
+    """Prognoza następnej faktury. Czego nie da się policzyć, to None."""
+    if not shadow:
+        return None
+    last, last_inv = shadow[-1], settlements[-1][1]
+    current_ym = _ym_str(today)
+    billing_ym = _ym_shift(last['ym'], 1)
+    accrual_ym = _ym_shift(billing_ym, -lag)
+    estimated = accrual_ym == current_ym
+    by_ym = {_ym_str(date(r.year, r.month, 1)): r for r in records}
+    if estimated:
+        accrued = curr_accrual
+    else:
+        # rekord bez feedin_revenue_pln (RCEm jeszcze nieopublikowane) → nieznane, nie 0
+        rec = by_ym.get(accrual_ym)
+        accrued = rec.feedin_revenue_pln if rec and accrual_ym < current_ym else None
+    # ostatnia faktura bez pól depozytu: nie wiemy, ile zdjęła, więc salda nie zgadujemy
+    known = accrued is not None and not last['skipped']
+    available = round(last['after'] + accrued, 2) if known else None
+
+    # Koszt energii: zużycie × cena z ostatniej faktury. Zamknięty miesiąc z rekordem
+    # bierze jego zużycie, inaczej dzienne tempo z bieżącego miesiąca.
+    y, m = int(billing_ym[:4]), int(billing_ym[5:7])
+    kwh = None
+    closed = by_ym.get(billing_ym) if billing_ym < current_ym else None
+    curr = by_ym.get(current_ym)
+    if closed is not None and closed.purchased_kwh is not None:
+        kwh = closed.purchased_kwh
+    elif curr is not None and curr.purchased_kwh is not None:
+        kwh = curr.purchased_kwh / today.day * calendar.monthrange(y, m)[1]
+    sale = last_inv.get('energy_sale_gross_pln')
+    imported = last_inv.get('imported_kwh')
+    cost = round(kwh * sale / imported, 2) if kwh is not None and sale is not None and imported else None
+
+    used = after = pending_after = None
+    if available is not None and cost is not None:
+        used = round(min(available, cost), 2)
+        after = round(available - used, 2)
+        pending_after = round(after + _unposted(accrued_by_ym, accrual_ym, current_ym, curr_accrual), 2)
+
+    return {
+        'billing_ym': billing_ym,
+        'accrual_ym': accrual_ym,
+        'accrued': _r2(accrued),
+        'estimated': estimated,
+        'available': available,
+        'energy_cost_proj': cost,
+        'used': used,
+        'after': after,
+        'pending_after': pending_after,
+        'expected_issue': _expected_issue(billing_ym, _billing_issue_dates(settlements, issue_dates)),
+    }
+
+
+def _season(
+    shadow: list, settlements: list, accrued_by_ym: dict, lag: int,
+    today: date, curr_accrual: Optional[float], missing: set = frozenset(),
+) -> dict:
+    """Bilans od ostatniego zimowego wyzerowania depozytu (fallback: od 1 marca)."""
+    may_year = today.year if today >= date(today.year, 5, 1) else today.year - 1
+    trough = None
+    for i, (row, (_, inv)) in enumerate(zip(shadow, settlements)):
+        if (row['ym'] < f'{may_year}-05' and int(row['ym'][5:7]) in _TROUGH_MONTHS
+                and inv.get('deposit_capped') is False and row['skipped'] is None
+                and row['after'] < _TROUGH_MAX_PLN):
+            trough = i
+
+    current_ym = _ym_str(today)
+    if trough is not None:
+        start = _ym_shift(shadow[trough]['ym'], 1 - lag)
+        after_trough = shadow[trough + 1:]
+    else:
+        year = today.year if today.month >= _SEASON_FALLBACK_MONTH else today.year - 1
+        start = f'{year}-{_SEASON_FALLBACK_MONTH:02d}'
+        after_trough = [r for r in shadow if r['ym'] >= start]
+
+    accrued = _unposted(accrued_by_ym, _ym_shift(start, -1), current_ym, curr_accrual)
+    now = cutoff = None
+    # ostatnia faktura bez pól depozytu: nie wiemy, ile zdjęła, więc salda nie zgadujemy
+    if shadow and not shadow[-1]['skipped']:
+        cutoff = _ym_shift(shadow[-1]['ym'], -lag)
+        now = shadow[-1]['after'] + _unposted(accrued_by_ym, cutoff, current_ym, curr_accrual)
+
+    return {
+        'start': start,
+        'start_source': 'faktura' if trough is not None else 'fallback',
+        'trough_ym': shadow[trough]['ym'] if trough is not None else None,
+        'trough_invoice_number': shadow[trough]['invoice_number'] if trough is not None else None,
+        'accrued': round(accrued, 2),
+        'consumed': round(sum(r['used_invoice'] or 0.0 for r in after_trough), 2),
+        'now': _r2(now),
+        'missing_months': sorted(m for m in missing if m >= start or (cutoff and m > cutoff)),
+    }
+
+
+def _issue_date(mk: str, inv: dict, issue_dates: dict) -> date:
+    known = issue_dates.get(inv.get('invoice_number'))
+    if known:
+        return known
+    rng = _period_range(inv.get('billing_period_raw'))
+    try:
+        end = date(*rng[1])
+    except (TypeError, ValueError):     # brak okresu albo niemożliwa data z PDF
+        end = date(int(mk[:4]), int(mk[5:7]), 1) + relativedelta(months=1, days=-1)
+    return end + timedelta(days=_ISSUE_DELAY_DAYS)
+
+
+def _daily(
+    shadow: list, settlements: list, lag: int, today: date,
+    issue_dates: dict, daily_export: dict, price_by_month: dict,
+) -> list[dict]:
+    """12 miesięcy dzień po dniu: saldo w Tauronie (ostatnia wystawiona faktura)
+    i wypracowane (+ eksport z miesięcy jeszcze niezaksięgowanych). `earned` = None,
+    gdy brakuje ceny miesiąca albo eksport nie sięga początku tego okresu."""
+    issued = [_issue_date(mk, inv, issue_dates) for mk, inv in settlements]
+    export = sorted(daily_export.items())
+    days = [day for day, _ in export]
+    out: list[dict] = []
+    d = today - relativedelta(months=12) + timedelta(days=1)
+    while d <= today:
+        last = next((shadow[i] for i in range(len(shadow) - 1, -1, -1) if issued[i] <= d), None)
+        tauron = earned = None
+        if last is not None and not last['skipped']:
+            tauron = earned = last['after']
+            first = date(int(last['ym'][:4]), int(last['ym'][5:7]), 1) + relativedelta(months=1 - lag)
+            if first <= d and first < export[0][0]:
+                earned = None
+            else:
+                for day, kwh in export[bisect_left(days, first):bisect_right(days, d)]:
+                    if not kwh:
+                        continue
+                    price = price_by_month.get(_ym_str(day))
+                    if price is None:
+                        earned = None
+                        break
+                    earned += kwh * price
+        out.append({'date': d.isoformat(), 'tauron': tauron, 'earned': _r2(earned)})
+        d += timedelta(days=1)
+    return out
+
+
 def calculate(
     records: list[MonthlyRecord],
     invoice_data: dict,
     today: Optional[date] = None,
     refund_cap: float = REFUND_CAP_DEFAULT,
     forecast_months: int = 12,
+    current_accrual_est: Optional[float] = None,
+    issue_dates: Optional[dict] = None,
+    daily_export: Optional[dict] = None,
+    price_by_month: Optional[dict] = None,
 ) -> DepositResult:
     """Ledger FIFO z przedawnieniem + prognoza.
 
@@ -162,6 +431,10 @@ def calculate(
         records:      MonthlyRecords (historic + bieżący)
         invoice_data: invoice_store.load() — {YYYY-MM: dict} (+ klucze unparsed-*)
         refund_cap:   limit zwrotu nadpłaty (0.20 RCEm / 0.30 RCE godzinowa)
+        current_accrual_est: szacunek zasilenia za bieżący miesiąc [zł]
+        issue_dates:  {numer faktury: date wystawienia}
+        daily_export: {date: kWh oddane do sieci}
+        price_by_month: {YYYY-MM: zł/kWh} (RCEm lub szacunek bieżącego miesiąca)
     """
     if today is None:
         today = date.today()
@@ -186,7 +459,9 @@ def calculate(
             lots.append(_Lot(ym=mk, original=accrued, remaining=accrued))
         # 3. konsumpcja: faktura jeśli jest, inaczej szacunek z falownika
         inv = invoice_data.get(mk) or {}
-        inv_used = inv.get('deposit_used_pln')
+        inv_used = inv.get('deposit_used_total_pln')   # suma wszystkich faktur miesiąca
+        if inv_used is None:
+            inv_used = inv.get('deposit_used_pln')
         want = inv_used if inv_used is not None else round(
             (r.purchased_kwh or 0.0) * (r.buy_price_pln_kwh or 0.0), 2)
         consumed = _consume(lots, want or 0.0)
@@ -371,6 +646,31 @@ def calculate(
     expiring_1m = round(forecast[0]['expired_refund'] + forecast[0]['expired_forfeit'], 2) if forecast else 0.0
     expiring_3m = round(sum(f['expired_refund'] + f['expired_forfeit'] for f in forecast[:3]), 2)
 
+    # ── Symulacja Taurona: cień księgi, następna faktura, sezon, linia dzienna ─
+    # błąd symulacji nie może zabrać ze sobą ledgera, salda i sensorów
+    shadow, next_invoice, season, daily = [], None, None, None
+    try:
+        issue_dates = issue_dates or {}
+        settlements = _settlement_list(invoice_data)
+        shadow = _shadow_ledger(settlements, accrued_by_ym, posting_lag)
+        curr_accrual = current_accrual_est
+        if curr_accrual is None:
+            curr_accrual = next((r.feedin_revenue_pln for r in records
+                                 if (r.year, r.month) == today_ym), None)
+        next_invoice = _next_invoice(shadow, settlements, records, accrued_by_ym, posting_lag,
+                                     today, curr_accrual, issue_dates)
+        missing = {_ym_str(date(r.year, r.month, 1)) for r in records
+                   if r.feedin_revenue_pln is None and (r.year, r.month) < today_ym}
+        if curr_accrual is None:
+            missing.add(_ym_str(today))
+        season = _season(shadow, settlements, accrued_by_ym, posting_lag, today, curr_accrual, missing)
+        if daily_export:
+            daily = _daily(shadow, settlements, posting_lag, today,
+                           issue_dates, daily_export, price_by_month or {})
+    except Exception:
+        logger.exception('Depozyt: symulacja Taurona nie powiodła się')
+        shadow, next_invoice, season, daily = [], None, None, None
+
     return DepositResult(
         balance_model=balance_model,
         invoice_latest_balance=invoice_latest_balance,
@@ -393,4 +693,8 @@ def calculate(
         reconciliation=reconciliation,
         verified_months=verified_months,
         total_months=total_months,
+        shadow=shadow,
+        next_invoice=next_invoice,
+        season=season,
+        daily=daily,
     )

@@ -8,6 +8,7 @@ let _hpMonthlyChart = null;
 let _forecastChart = null;
 let _lastRecords = [], _lastInvoices = [], _lastRceMonths = [], _lastRateTrend = null, _lastSummary = null;
 let _yoyChart = null, _yoyMethod = 'estimate', _lastYoy = null;
+let _depSimChart = null;
 
 /* -- Formatters -- */
 function fmt(v, dp, sfx) {
@@ -1827,15 +1828,17 @@ function renderRceHeatmap(months) {
 }
 
 /* Depozyt: KPI przedawnienia + wykres saldo/prognoza */
+const _KPI_STYLE = 'min-width:150px;padding:12px 16px;background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);flex:1 1 150px';
+const _kpiLbl = t => '<div style="font-size:11px;color:var(--muted);margin-bottom:4px">' + t + '</div>';
+const _kpiVal = (v, col) => '<div style="font-size:18px;font-weight:700' + (col ? ';color:' + col : '') + '">' + v + '</div>';
+
 function renderDepositSection(dep, invoices) {
   const kpiWrap = document.getElementById('depKpiCards');
   const note = document.getElementById('depositNote');
   if (!kpiWrap) return;
-  if (!dep) { kpiWrap.innerHTML = ''; renderDepositChart(invoices); return; }
+  if (!dep) { kpiWrap.innerHTML = ''; renderDepSimCard(null); renderDepositChart(invoices); return; }
 
-  const kpiStyle = 'min-width:150px;padding:12px 16px;background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);flex:1 1 150px';
-  const lbl = t => '<div style="font-size:11px;color:var(--muted);margin-bottom:4px">' + t + '</div>';
-  const val = (v, col) => '<div style="font-size:18px;font-weight:700' + (col ? ';color:' + col : '') + '">' + v + '</div>';
+  const kpiStyle = _KPI_STYLE, lbl = _kpiLbl, val = _kpiVal;
   const bal = dep.balance_estimate != null ? dep.balance_estimate : dep.balance_model;
   const expCol = dep.expiring_3m > 0 ? '#e67e22' : '#27ae60';
   const balSub = dep.balance_estimate != null
@@ -1857,6 +1860,12 @@ function renderDepositSection(dep, invoices) {
     '<div style="' + kpiStyle + '">' + lbl('Prognoza 12 mies.: zwrot / umorzenie') +
       val(pln(dep.projected_refund_12m, 0) + ' / ' + pln(dep.projected_forfeit_12m, 0)) +
       '<div style="font-size:10px;color:var(--muted)">limit zwrotu ' + fmt(dep.refund_cap_pct, 0, '%') + ' zasilenia mies. (12 mies. od przypisania)</div></div>';
+
+  try { renderDepSimCard(dep); } catch (e) {
+    console.error('renderDepSimCard', e);
+    const sim = document.getElementById('depSimCard');
+    if (sim) sim.textContent = 'Nie udało się wyświetlić symulacji depozytu (szczegóły w konsoli).';
+  }
 
   if (note) note.textContent =
     'Stan bieżący = saldo po ostatniej fakturze (previous − rozliczone) + zasilenia z falownika za miesiące, których Tauron jeszcze nie zaksięgował '
@@ -1884,6 +1893,123 @@ function renderDepositSection(dep, invoices) {
       { type: 'line', label: 'Saldo wg faktur', data: invBal, borderColor: '#0f766e', borderDash: [4,3], fill: false, tension: .3, pointRadius: 3, spanGaps: true },
       { type: 'line', label: 'Prognoza', data: fcBal, borderColor: '#3182ce', borderDash: [6,4], fill: false, tension: .3, pointRadius: 0 },
       { type: 'bar', label: 'Przedawnienie (zwrot+umorzenie)', data: expiry, backgroundColor: 'rgba(220,38,38,.6)' },
+    ]},
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } } },
+      scales: {
+        x: { ticks: { maxTicksLimit: 20, font: { size: 9 }, maxRotation: 45 } },
+        y: { ticks: { callback: v => v + ' zł', font: { size: 10 } } },
+      },
+    },
+  });
+}
+
+/* Depozyt: karta symulacji w Tauronie — następna faktura, sezon, cień księgi, linia dzienna */
+function renderDepSimCard(dep) {
+  const wrap = document.getElementById('depSimCard');
+  if (!wrap) return;
+  if (_depSimChart) { _depSimChart.destroy(); _depSimChart = null; }
+  const sim = dep || {};
+  const ni = sim.next_invoice || null;
+  const se = sim.season || null;
+  const shadow = Array.isArray(sim.shadow) ? sim.shadow : [];
+  const daily = Array.isArray(sim.daily) ? sim.daily : null;
+  const dash = v => (v == null || v === '' ? '—' : _esc(String(v)));
+  const dateTxt = v => (v == null || v === '' ? '—' : _esc(String(v).slice(0, 10)));
+  const kpiStyle = _KPI_STYLE, lbl = _kpiLbl, val = _kpiVal;
+  const sub = t => '<div style="font-size:10px;color:var(--muted)">' + t + '</div>';
+  const cell = v => '<td>' + v + '</td>';
+
+  // Następna faktura
+  let niHtml;
+  if (!ni) {
+    niHtml = lbl('Następna faktura') + sub('Brak danych o następnej fakturze.');
+  } else {
+    niHtml = lbl('Następna faktura') +
+      val(dash(ni.billing_ym)) +
+      sub('spodziewana data: ' + dateTxt(ni.expected_issue)) +
+      (ni.estimated ? ' <span class="badge badge-pending">szacunek</span>' : '') +
+      '<div style="font-size:11px;margin-top:6px">dostępne: <b>' + pln(ni.available, 2) + '</b><br>' +
+      'prognoza kosztu energii: <b>' + pln(ni.energy_cost_proj, 2) + '</b><br>' +
+      'zdejmie: <b>' + pln(ni.used, 2) + '</b><br>' +
+      'zostanie: <b>' + pln(ni.after, 2) + '</b></div>';
+  }
+
+  // Sezon
+  let seHtml;
+  if (!se) {
+    seHtml = lbl('Sezon') + sub('Brak danych o sezonie.');
+  } else {
+    const startTxt = se.start_source === 'fallback'
+      ? 'od 1 marca (brak faktury zerującej, start liczony od 1 marca)'
+      : 'od faktury ' + dash(se.trough_invoice_number) + ', która wyzerowała depozyt';
+    seHtml = lbl('Sezon') + val(dateTxt(se.start)) + sub(startTxt) +
+      '<div style="font-size:11px;margin-top:6px">przybyło: <b>' + pln(se.accrued, 2) + '</b><br>' +
+      'zeszło: <b>' + pln(se.consumed, 2) + '</b><br>' +
+      'stan teraz: <b>' + pln(se.now, 2) + '</b></div>' +
+      (se.missing_months && se.missing_months.length
+        ? sub('niepełne: bez zasilenia za ' + _esc(se.missing_months.join(', ')) + ' (brak ceny RCEm)') : '');
+  }
+
+  // Tabela cienia
+  let shadowHtml = '';
+  if (!shadow.length) {
+    shadowHtml = '<details style="margin-top:8px"><summary>Tabela cienia</summary>' +
+      '<div style="font-size:11px;color:var(--muted);padding:6px 0">Brak wierszy cienia.</div></details>';
+  } else {
+    const rows = shadow.map(r => {
+      const dr = r.snapped
+        ? 'tak' + (r.drift != null ? ' (dryf ' + pln(r.drift, 2) + ')' : '')
+        : '—';
+      const skip = r.skipped
+        ? '<span style="color:#b45309">pominięto' + (typeof r.skipped === 'string' ? ': ' + _esc(r.skipped) : '') + '</span>'
+        : '';
+      return '<tr' + (r.skipped ? ' style="opacity:.6"' : '') + '>' +
+        '<td class="l">' + dash(r.invoice_number || r.ym) + '</td>' +
+        '<td class="l">' + dash(r.billing_period_raw) + '</td>' +
+        cell(pln(r.available, 2)) + cell(pln(r.cap, 2)) +
+        cell(pln(r.used_shadow, 2)) + cell(pln(r.used_invoice, 2)) +
+        cell(pln(r.diff, 2)) +
+        '<td class="l">' + dr + '</td>' +
+        '<td class="l">' + skip + '</td></tr>';
+    }).join('');
+    shadowHtml = '<details style="margin-top:8px"><summary>Tabela cienia (' + shadow.length + ' wierszy)</summary>' +
+      '<div class="tbl-wrap" style="margin-top:6px"><table>' +
+      '<thead><tr>' +
+      '<th class="l">Faktura</th><th class="l">Okres</th>' +
+      '<th>Dostępne</th><th>Limit (cap)</th>' +
+      '<th>Zdjęte: cień</th><th>Zdjęte: faktura</th>' +
+      '<th>Różnica</th><th class="l">Wyzerowane do faktury</th>' +
+      '<th class="l">Uwagi</th></tr></thead>' +
+      '<tbody>' + rows + '</tbody></table></div></details>';
+  }
+
+  // Wykres dzienny
+  let chartHtml;
+  if (daily == null) {
+    chartHtml = '<div style="font-size:11px;color:var(--muted);margin-top:8px">Brak danych dziennych do wykresu.</div>';
+  } else {
+    chartHtml = '<details id="depSimChartDet" style="margin-top:8px"><summary>Wykres dzienny: W Tauronie i wypracowane</summary>' +
+      '<div class="chart-wrap" style="height:240px;margin-top:8px"><canvas id="depSimChart"></canvas></div></details>';
+  }
+
+  const opened = Array.from(wrap.querySelectorAll('details')).map(d => d.open);
+  wrap.innerHTML =
+    '<div style="display:flex;gap:12px;flex-wrap:wrap">' +
+      '<div style="' + kpiStyle + '">' + niHtml + '</div>' +
+      '<div style="' + kpiStyle + '">' + seHtml + '</div>' +
+    '</div>' + shadowHtml + chartHtml;
+  wrap.querySelectorAll('details').forEach((d, i) => { d.open = !!opened[i]; });
+
+  const ctxEl = document.getElementById('depSimChart');
+  if (!ctxEl || daily == null) return;
+  const labels = daily.map(x => x.date == null ? '' : String(x.date).slice(0, 10));
+  _depSimChart = new Chart(ctxEl, {
+    data: { labels, datasets: [
+      { type: 'line', label: 'W Tauronie', data: daily.map(x => x.tauron ?? null), borderColor: '#0f766e', backgroundColor: 'rgba(15,118,110,.08)', fill: true, stepped: true, pointRadius: 0 },
+      { type: 'line', label: 'Wypracowane', data: daily.map(x => x.earned ?? null), borderColor: '#e67e22', fill: false, tension: .3, pointRadius: 0 },
     ]},
     options: {
       responsive: true, maintainAspectRatio: false,
@@ -2344,7 +2470,7 @@ async function loadData() {
     renderHistTable([...d.records].reverse(), d.summary.month_closed, d.invoices || []);
     renderPredTable(d.predictions, d.summary, d.summary.avg_window);
     renderYearsTable(d.records, systemKwp);
-    renderInvoicesTab(d.invoices || [], d.tariff_drift, d.records, d.layouts_summary, d.cost_breakdown, d.rate_trend);
+    renderInvoicesTab(d.invoices || [], d.tariff_drift, d.records, d.layouts_summary, d.cost_breakdown, d.rate_trend, d.deposit);
     if (d.rce_comparison) renderRceTab(d.rce_comparison);
     renderBatteryTab(d.battery_sim);
     renderHeatpumpTab(d.heatpump, !!d.heatpump_enabled);
@@ -2601,8 +2727,8 @@ async function _refreshEbokStatus() {
 /* ─────────────────────────────────────────────────────────────
    Faktury tab renderer
    ───────────────────────────────────────────────────────────── */
-function renderInvoicesTab(invoices, tariffDrift, records, layoutsSummary, costBreakdown, rateTrend) {
-  _renderInvKpiCards(invoices, tariffDrift, records, rateTrend);
+function renderInvoicesTab(invoices, tariffDrift, records, layoutsSummary, costBreakdown, rateTrend, deposit) {
+  _renderInvKpiCards(invoices, tariffDrift, records, rateTrend, deposit);
   _renderDriftBanner(tariffDrift);
   _renderCoverageGrid(invoices, records);
   _renderCostBreakdown(costBreakdown);
@@ -2697,7 +2823,7 @@ function _renderCostBreakdown(breakdown) {
 }
 
 /* KPI summary cards: ostatnia faktura, średni koszt, efektywna zł/kWh, depozyt */
-function _renderInvKpiCards(invoices, tariffDrift, records, rateTrend) {
+function _renderInvKpiCards(invoices, tariffDrift, records, rateTrend, deposit) {
   const wrap = document.getElementById('invKpiCards');
   if (!wrap) return;
   const sorted = [...invoices].filter(i => i.month).sort((a,b) => b.month.localeCompare(a.month));
@@ -2726,9 +2852,13 @@ function _renderInvKpiCards(invoices, tariffDrift, records, rateTrend) {
   html += '<div style="' + kpiStyle + '">' + lbl('Efektywna cena brutto') +
     val(eff != null ? Number(eff).toFixed(4) + ' zł/kWh' : '—') + '</div>';
 
-  // Depozyt (saldo jak dotychczas: z ostatniej faktury)
-  const depBal = latest ? (latest.deposit_previous != null ? latest.deposit_previous.toFixed(2) + ' zł' : '—') : '—';
-  html += '<div style="' + kpiStyle + '">' + lbl('Saldo depozytu') + val(depBal) + '</div>';
+  // Depozyt: saldo jak w kaflu karty głównej (renderDepositTile)
+  const depBal = deposit ? (deposit.balance_estimate ?? deposit.balance_model) : null;
+  const depUsed = latest ? (latest.month_total ? latest.month_total.deposit_used : latest.deposit_used) : null;
+  html += '<div style="' + kpiStyle + '">' + lbl('Saldo depozytu') +
+    val(depBal != null ? depBal.toFixed(2) + ' zł' : '—') +
+    (depUsed != null ? '<div style="font-size:11px;color:var(--muted)">zdjęto w ostatnim miesiącu: ' +
+      depUsed.toFixed(2) + ' zł</div>' : '') + '</div>';
 
   wrap.innerHTML = html;
 
@@ -3445,6 +3575,7 @@ const _DOCS_HTML = `
 <h3>Depozyt prosumencki (12-miesięczne przedawnienie)</h3>
 <p>Czysty rejestr FIFO modeluje depozyt prosumencki: miesięczne akumulacje (= przychód z odsprzedaży), zużycie (z faktur lub szacunek falownika), <strong>12-miesięczne przedawnienie</strong> każdej akumulacji i limit zwrotu (<code>deposit_refund_pct</code>: 20% przy RCEm, 30% przy RCE godzinowym).</p>
 <p>Bieżące saldo zakotwiczone na <em>saldzie post-invoice</em> z najnowszej faktury + akumulacje z falownika za miesiące jeszcze nierozliczone przez Tauron (lag księgowania auto-wykrywany: 1–3 miesięcy, domyślnie 2).</p>
+<p><strong>Symulacja depozytu w Tauronie</strong> pokazuje, ile depozytu zostanie zdjęte na następnej fakturze i ile zostanie po niej: karta „Następna faktura” (miesiąc, spodziewana data, dostępne, prognozowany koszt energii, zdjęcie i saldo po fakturze, plakietka „szacunek” gdy wartość jest szacowana), karta „Sezon” (start od faktury zerującej depozyt albo od 1 marca, przybyło, zeszło, stan teraz), tabela cienia księgi z limitami i różnicami względem faktur oraz wykres dzienny salda w Tauronie i wypracowanych środków.</p>
 <h3>Rekonsyliacja faktura vs falownik</h3>
 <p>Tabela w zakładce Faktury: implikowane akumulacje Taurona (odtworzone z łańcucha sald faktur), zestawione miesiąc po miesiącu z modelem (eksport × RCEm ×1,23), różnica w PLN i %. Karty KPI: obie sumy, skumulowana różnica i wykryty lag.</p>
 <h3>Najnowsza faktura jako źródło prawdy</h3>
@@ -3490,6 +3621,9 @@ const _DOCS_HTML = `
 <tr><td><code>pv_roi_tracker_yoy_yield_delta</code></td><td>Delta uzysku rok do roku</td><td>%</td></tr>
 <tr><td><code>pv_roi_tracker_deposit_balance_est</code></td><td>Szacowane saldo depozytu</td><td>PLN</td></tr>
 <tr><td><code>pv_roi_tracker_deposit_expiring_30d</code></td><td>Depozyt wygasający w ciągu 30 dni</td><td>PLN</td></tr>
+<tr><td><code>pv_roi_tracker_deposit_next_invoice_use</code></td><td>Depozyt zdejmowany na następnej fakturze (symulacja Tauron)</td><td>PLN</td></tr>
+<tr><td><code>pv_roi_tracker_deposit_after_next_invoice</code></td><td>Depozyt po następnej fakturze (symulacja Tauron)</td><td>PLN</td></tr>
+<tr><td><code>pv_roi_tracker_deposit_month_accrual_est</code></td><td>Szacowane zasilenie depozytu w bieżącym miesiącu</td><td>PLN</td></tr>
 <tr><td><code>pv_roi_tracker_health</code></td><td>Stan zdrowia dodatku (ok/degraded/error)</td><td>—</td></tr>
 <tr><td><code>pv_roi_tracker_rate_energy_peak_net</code></td><td>Stawka energii szczyt netto</td><td>PLN/kWh</td></tr>
 <tr><td><code>pv_roi_tracker_rate_energy_offpeak_net</code></td><td>Stawka energii poza szczytem netto</td><td>PLN/kWh</td></tr>
@@ -4665,6 +4799,7 @@ document.addEventListener('toggle', e => {
   const t = e.target;
   if (!t || !t.open) return;
   if (t.id === 'invDepositDet' && _depositChart) _depositChart.resize();
+  if (t.id === 'depSimChartDet' && _depSimChart) _depSimChart.resize();
 }, true);
 
 /* -- Taryfa: wykres ceny brutto z 7 dni (krok schodkowy) -- */

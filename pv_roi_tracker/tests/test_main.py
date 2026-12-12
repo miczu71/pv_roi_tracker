@@ -7,6 +7,7 @@ is deliberately kept as plain module-level functions so it can be tested in
 isolation, without booting the rest of the add-on.
 """
 from datetime import date
+import json
 
 import pytest
 
@@ -409,3 +410,140 @@ def test_payment_reminders_option(monkeypatch, enabled, expected):
 
     assert main_module._send_payment_notes([{'message': 'x'}]) == expected
     assert len(pushed) == expected
+
+
+# ── Symulacja depozytu: wejścia z I/O (cena, daty faktur, eksport dzienny) ────
+
+class _SimEnv:
+    """Podmienia I/O pod _deposit_sim_inputs; kwoty i numery są zmyślone."""
+
+    def __init__(self, monkeypatch, tmp_path):
+        from pv_roi_tracker import live_reader, rce_hourly
+        self.stats_calls = []
+        self.stats = {'2026-11-30': 4.0, '2026-12-01': 2.5}
+        self.estimate = 0.5
+        docs = tmp_path / 'ebok_documents.json'
+        docs.write_text(json.dumps([_ebok_row('T/K1/BN000000/0001/26', '14.11.2026'),
+                                    _ebok_row('T/K1/BN000000/0002/26', '---')]), encoding='utf-8')
+        monkeypatch.setattr(main_module, 'EBOK_DOCUMENTS_PATH', docs)
+        monkeypatch.setattr(main_module, 'RCEM_HISTORY_PATH', tmp_path / 'rcem.json')
+        monkeypatch.setattr(main_module, '_daily_export_cache', {})
+        monkeypatch.setattr(live_reader, 'get_ha_tariff_stats', self._get_stats)
+        monkeypatch.setattr(rce_hourly, 'estimate_current_month_feedin_price', self._estimate)
+
+    def _get_stats(self, entity_ids, start, period='day', end=None):
+        self.stats_calls.append((entity_ids, start, period))
+        if isinstance(self.stats, Exception):
+            raise self.stats
+        return {entity_ids[0]: self.stats}
+
+    def _estimate(self, rcem_history, cache_path=None, today=None):
+        if isinstance(self.estimate, Exception):
+            raise self.estimate
+        return {'estimate': self.estimate}
+
+
+def _ebok_row(signature, issued_on):
+    return {'signature': signature, 'doc_name': 'Faktura', 'issued_on': issued_on,
+            'amount_gross_pln': 10.0, 'due_date': None, 'paid': True}
+
+
+def _sim_records():
+    return [MonthlyRecord(year=2026, month=11, exported_kwh=100.0, feedin_price_pln_kwh=0.4),
+            MonthlyRecord(year=2026, month=12, exported_kwh=20.0)]
+
+
+_SIM_TODAY = date(2026, 12, 12)
+
+
+def test_deposit_sim_inputs_sklada_wszystkie_czesci(monkeypatch, tmp_path):
+    env = _SimEnv(monkeypatch, tmp_path)
+    sim = main_module._deposit_sim_inputs(_sim_records(), _SIM_TODAY)
+    assert sim == {
+        'price_by_month': {'2026-11': 0.4, '2026-12': 0.5},
+        'current_accrual_est': 10.0,
+        'issue_dates': {'T/K1/BN000000/0001/26': date(2026, 11, 14)},
+        'daily_export': {date(2026, 11, 30): 4.0, date(2026, 12, 1): 2.5},
+    }
+    entity_ids, start, period = env.stats_calls[0]
+    assert (start, period) == ('2025-09-01', 'day')
+
+
+def test_deposit_sim_inputs_blad_statystyk_ha_degraduje_tylko_eksport(monkeypatch, tmp_path, caplog):
+    env = _SimEnv(monkeypatch, tmp_path)
+    env.stats = RuntimeError('ws down')
+    sim = main_module._deposit_sim_inputs(_sim_records(), _SIM_TODAY)
+    assert sim['daily_export'] is None
+    assert sim['current_accrual_est'] == 10.0
+    assert sim['issue_dates']
+    assert any(r.levelname == 'WARNING' for r in caplog.records)
+
+
+def test_deposit_sim_inputs_puste_statystyki_to_none_i_warning(monkeypatch, tmp_path, caplog):
+    env = _SimEnv(monkeypatch, tmp_path)
+    env.stats = {}      # get_ha_tariff_stats sam połyka błędy i zwraca pustkę
+    assert main_module._deposit_sim_inputs(_sim_records(), _SIM_TODAY)['daily_export'] is None
+    assert any(r.levelname == 'WARNING' for r in caplog.records)
+    env.stats = {'2026-12-01': 1.0}     # pustki nie cache'ujemy
+    sim = main_module._deposit_sim_inputs(_sim_records(), _SIM_TODAY)
+    assert sim['daily_export'] == {date(2026, 12, 1): 1.0}
+
+
+def test_deposit_sim_inputs_cache_eksportu_na_godzine(monkeypatch, tmp_path):
+    env = _SimEnv(monkeypatch, tmp_path)
+    clock = [1000.0]
+    monkeypatch.setattr(main_module.time, 'monotonic', lambda: clock[0])
+    main_module._deposit_sim_inputs(_sim_records(), _SIM_TODAY)
+    clock[0] += 3599
+    main_module._deposit_sim_inputs(_sim_records(), _SIM_TODAY)
+    assert len(env.stats_calls) == 1
+    clock[0] += 2
+    main_module._deposit_sim_inputs(_sim_records(), _SIM_TODAY)
+    assert len(env.stats_calls) == 2
+
+
+def test_deposit_sim_inputs_blad_szacunku_ceny(monkeypatch, tmp_path, caplog):
+    env = _SimEnv(monkeypatch, tmp_path)
+    env.estimate = RuntimeError('pse down')
+    sim = main_module._deposit_sim_inputs(_sim_records(), _SIM_TODAY)
+    assert sim['price_by_month'] == {'2026-11': 0.4}
+    assert sim['current_accrual_est'] is None
+    assert sim['daily_export']
+    assert any(r.levelname == 'WARNING' for r in caplog.records)
+
+
+def test_deposit_sim_inputs_bez_snapshotu_ebok(monkeypatch, tmp_path):
+    _SimEnv(monkeypatch, tmp_path)
+    monkeypatch.setattr(main_module, 'EBOK_DOCUMENTS_PATH', tmp_path / 'brak.json')
+    assert main_module._deposit_sim_inputs(_sim_records(), _SIM_TODAY)['issue_dates'] is None
+
+
+def test_deposit_sensor_values_znosi_brak_prognozy():
+    from types import SimpleNamespace
+    empty = {'deposit_next_invoice_use': None, 'deposit_after_next_invoice': None,
+             'deposit_month_accrual_est': None}
+    assert main_module._deposit_sensor_values(None, None) == empty
+    assert main_module._deposit_sensor_values(SimpleNamespace(next_invoice=None), None) == empty
+    partial = SimpleNamespace(next_invoice={'used': None, 'after': None})
+    assert main_module._deposit_sensor_values(partial, 7.5) == {**empty, 'deposit_month_accrual_est': 7.5}
+    full = SimpleNamespace(next_invoice={'used': 3.0, 'after': 0.0})
+    assert main_module._deposit_sensor_values(full, 7.5) == {
+        'deposit_next_invoice_use': 3.0, 'deposit_after_next_invoice': 0.0,
+        'deposit_month_accrual_est': 7.5}
+
+
+def test_deposit_sim_wynik_z_wejsciami_jest_serializowalny(monkeypatch, tmp_path):
+    from pv_roi_tracker import deposit, web
+    _SimEnv(monkeypatch, tmp_path)
+    records = _sim_records()
+    invoices = {'2026-11': {'invoice_number': 'T/K1/BN000000/0001/26', 'deposit_previous_pln': 30.0,
+                            'deposit_used_pln': 10.0, 'energy_sale_gross_pln': 50.0,
+                            'trade_fee_gross_pln': 5.0, 'deposit_capped': False, 'imported_kwh': 40.0,
+                            'billing_period_raw': '01.11.2026 - 30.11.2026'}}
+    result = deposit.calculate(records, invoices, today=_SIM_TODAY,
+                               **main_module._deposit_sim_inputs(records, _SIM_TODAY))
+    monkeypatch.setitem(web._state, 'deposit', None)
+    web.update_deposit(result)
+    payload = json.loads(json.dumps(web._state['deposit']))
+    assert payload['shadow'] and payload['season'] and payload['daily']
+    assert payload['next_invoice']['expected_issue'] == '2027-01-14'

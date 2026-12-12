@@ -529,6 +529,70 @@ def _latest_correction_key(stored: dict, kor_keys: list) -> str:
     return heads[0] if len(heads) == 1 else kor_keys[-1]
 
 
+_SETTLEMENT_FIELDS = ('invoice_number', 'billing_period_raw', 'deposit_previous_pln',
+                      'deposit_used_pln', 'energy_sale_gross_pln', 'trade_fee_gross_pln',
+                      'deposit_capped', 'imported_kwh')
+
+
+def _apply_correction(stored: dict, rec: dict, kor_keys: list) -> dict:
+    """Kopia `rec` z wartościami depozytu z obowiązującej korekty spośród `kor_keys`."""
+    merged = dict(rec)  # shallow copy — safe since we only overlay scalar fields
+    if kor_keys:
+        latest_kor = stored[_latest_correction_key(stored, kor_keys)]
+        for field_name in ('deposit_current_pln', 'deposit_previous_pln', 'deposit_used_pln',
+                           'energy_sale_gross_pln', 'deposit_capped'):
+            val = latest_kor.get(field_name)
+            if val is not None:
+                merged[field_name] = val
+        # Also propagate the corrected month total so downstream callers stay consistent
+        if latest_kor.get('amount_due_pln') is not None:
+            merged['amount_due_pln'] = latest_kor['amount_due_pln']
+    return merged
+
+
+def _corrected_bill_key(stored: dict, kor_key: str, bill_keys: list, kor_keys: list) -> Optional[str]:
+    """Klucz faktury rozliczeniowej, której dotyczy korekta: po `corrects_number`, także przez
+    łańcuch korekt. None, gdy łańcuch nie prowadzi do żadnej z faktur miesiąca."""
+    bills = {stored[k].get('invoice_number'): k for k in bill_keys if stored[k].get('invoice_number')}
+    kors = {stored[k].get('invoice_number'): k for k in kor_keys if stored[k].get('invoice_number')}
+    seen = set()
+    while kor_key not in seen:
+        seen.add(kor_key)
+        num = stored[kor_key].get('corrects_number')
+        if num in bills:
+            return bills[num]
+        if num not in kors:
+            return None
+        kor_key = kors[num]
+    return None
+
+
+def _settlements(stored: dict, month_key: str, kor_keys: list) -> list:
+    """Wszystkie faktury rozliczeniowe miesiąca (części + główna), chronologicznie wg początku
+    okresu (bez daty na końcu), każda z własną korektą. Przy jednej fakturze należą do niej
+    wszystkie korekty miesiąca; przy kilku — tylko wskazujące ją przez `corrects_number`."""
+    bill_keys = part_keys(stored, month_key) + [month_key]
+    own = {k: [] for k in bill_keys}
+    for kor_key in kor_keys:
+        target = (month_key if len(bill_keys) == 1
+                  else _corrected_bill_key(stored, kor_key, bill_keys, kor_keys))
+        if target:
+            own[target].append(kor_key)
+        else:
+            logger.warning('Korekta %s nie wskazuje żadnej faktury miesiąca %s — '
+                           'pominięta w settlements', kor_key, month_key)
+
+    def order(k):
+        start = _period_start(stored[k].get('billing_period_raw'))
+        return (start is None, start or (), k)
+
+    result = []
+    for k in sorted(bill_keys, key=order):
+        rec = _apply_correction(stored, stored[k], own[k])
+        result.append({'key': k, **{f: rec.get(f) for f in _SETTLEMENT_FIELDS}})
+    return result
+
+
 def effective_by_month(stored: dict) -> dict:
     """Return {YYYY-MM: record} with each billing month's deposit values overlaid
     from the latest korekta for that month (if any).
@@ -537,25 +601,23 @@ def effective_by_month(stored: dict) -> dict:
     corrected deposit values without needing to know about korektas explicitly.
     Corrections are keyed under '~kor~' so deposit.calculate() never sees them
     directly — this function produces a clean 'YYYY-MM' → record view.
-    """
-    from . import invoice_store as _self  # avoid circular at module level
 
+    Dodatkowo: `settlements` (wszystkie faktury rozliczeniowe miesiąca) i
+    `deposit_used_total_pln` (suma ich `deposit_used_pln`, None gdy żadna jej nie ma).
+    """
     billing = filter_billing(filter_real(stored))
     result = {}
     for month_key, rec in billing.items():
-        merged = dict(rec)  # shallow copy — safe since we only overlay scalar fields
         # Find all korrektas for this month; take the latest by key sort (suffix = invoice_num)
         kor_keys = sorted(k for k in stored if k.startswith(f'{month_key}~kor~'))
-        if kor_keys:
-            latest_kor = stored[_latest_correction_key(stored, kor_keys)]
-            for field_name in ('deposit_current_pln', 'deposit_previous_pln', 'deposit_used_pln',
-                               'energy_sale_gross_pln', 'deposit_capped'):
-                val = latest_kor.get(field_name)
-                if val is not None:
-                    merged[field_name] = val
-            # Also propagate the corrected month total so downstream callers stay consistent
-            if latest_kor.get('amount_due_pln') is not None:
-                merged['amount_due_pln'] = latest_kor['amount_due_pln']
+        merged = _apply_correction(stored, rec, kor_keys)
+        merged['settlements'] = _settlements(stored, month_key, kor_keys)
+        used = [s['deposit_used_pln'] for s in merged['settlements'] if s['deposit_used_pln'] is not None]
+        merged['deposit_used_total_pln'] = round(sum(used), 2) if used else None
+        if used and len(used) != len(merged['settlements']):
+            logger.warning('Depozyt %s: %d z %d faktur bez kwoty zdjętego depozytu — suma miesiąca '
+                           'jest częściowa', month_key,
+                           len(merged['settlements']) - len(used), len(merged['settlements']))
         result[month_key] = merged
     return result
 

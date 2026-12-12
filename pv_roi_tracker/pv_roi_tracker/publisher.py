@@ -78,6 +78,10 @@ _SENSORS: list[_Sensor] = [
     # Depozyt prosumencki (v0.17.0)
     _Sensor('deposit_balance_est',        'PV Deposit Balance Est',         None,                          'PLN',  'monetary', None,      'mdi:piggy-bank'),
     _Sensor('deposit_expiring_30d',       'PV Deposit Expiring 30d',        None,                          'PLN',  'monetary', None,      'mdi:timer-sand'),
+    # Symulacja depozytu w Tauronie (następna faktura, zasilenie bieżącego miesiąca)
+    _Sensor('deposit_next_invoice_use',   'PV Deposit Next Invoice Use',    None,                          'PLN',  'monetary', None,      'mdi:invoice-text-minus-outline'),
+    _Sensor('deposit_after_next_invoice', 'PV Deposit After Next Invoice',  None,                          'PLN',  'monetary', None,      'mdi:piggy-bank-outline'),
+    _Sensor('deposit_month_accrual_est',  'PV Deposit Month Accrual Est',   None,                          'PLN',  'monetary', None,      'mdi:cash-clock'),
     # Rozbudowa magazynu — symulacja drugiego modułu (v0.30.0)
     _Sensor('battery_expansion_savings',  'PV Battery Expansion Avg Savings', None,                        'PLN',  'monetary', None,      'mdi:battery-plus'),
     _Sensor('battery_expansion_payback',  'PV Battery Expansion Payback',   None,                          'years', None,      'measurement',      'mdi:battery-clock'),
@@ -212,6 +216,10 @@ def _tariff_sim_value(slug: str, tariff_sim: Optional[dict]) -> Any:
     return None
 
 
+_DEPOSIT_SIM_SLUGS = ('deposit_next_invoice_use', 'deposit_after_next_invoice',
+                      'deposit_month_accrual_est')
+
+
 def _render_value(sensor: _Sensor, result: RoiResult,
                   current_month_savings: Optional[float] = None,
                   rcem_scrape_status: Optional[str] = None,
@@ -222,7 +230,8 @@ def _render_value(sensor: _Sensor, result: RoiResult,
                   invoice_rates: Optional[dict] = None,
                   battery_expansion: Optional[dict] = None,
                   tariff_sim: Optional[dict] = None,
-                  current_tariff: Optional[str] = None) -> str:
+                  current_tariff: Optional[str] = None,
+                  extra_values: Optional[dict] = None) -> str:
     if sensor.slug == 'net_investment':
         v: Any = round(result.gross_investment - result.subsidy, 2)
     elif sensor.slug == 'current_month_savings':
@@ -237,6 +246,10 @@ def _render_value(sensor: _Sensor, result: RoiResult,
         v = deposit_balance
     elif sensor.slug == 'deposit_expiring_30d':
         v = deposit_expiring_30d
+    elif sensor.slug in _DEPOSIT_SIM_SLUGS:
+        v = (extra_values or {}).get(sensor.slug)
+        if v is None:
+            return 'None'
     elif sensor.slug == 'battery_expansion_savings':
         v = (battery_expansion or {}).get('monthly_avg_savings')
     elif sensor.slug == 'battery_expansion_payback':
@@ -395,7 +408,8 @@ class MQTTPublisher:
                     invoice_rates: Optional[dict] = None,
                     battery_expansion: Optional[dict] = None,
                     tariff_sim: Optional[dict] = None,
-                    current_tariff: Optional[str] = None) -> None:
+                    current_tariff: Optional[str] = None,
+                    extra_values: Optional[dict] = None) -> None:
         if not self._connected:
             logger.debug('MQTT not connected — skipping publish')
             return
@@ -403,7 +417,8 @@ class MQTTPublisher:
             payload = _render_value(s, result, current_month_savings, rcem_scrape_status,
                                     projected_month_kwh, projected_month_savings,
                                     deposit_balance, deposit_expiring_30d, invoice_rates,
-                                    battery_expansion, tariff_sim, current_tariff)
+                                    battery_expansion, tariff_sim, current_tariff,
+                                    extra_values)
             self._client.publish(_state_topic(s.slug), payload, retain=True)
         logger.debug('Published ROI state to MQTT (roi_pct=%.2f%%)', result.roi_pct)
 

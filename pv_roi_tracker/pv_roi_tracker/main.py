@@ -12,10 +12,12 @@ Jobs:
 from __future__ import annotations
 
 from datetime import date
+import functools
 import logging
 import os
 import re
 import threading
+import time
 from pathlib import Path
 from typing import Optional
 from zoneinfo import ZoneInfo
@@ -307,6 +309,97 @@ def _hour_price(tmod, dt, skip_months=(), g13_invoice=None):
         _warn_once(('err', ym, type(exc).__name__),
                    'Heatpump: wycena godzin %s z modułu taryf nie powiodła się (%s) — para peak/offpeak', ym, exc)
         return None
+
+
+def _current_feedin_estimate(today: date) -> dict:
+    """Szacunek RCEm otwartego miesiąca (statystyki godzinowe z HA — kosztowne)."""
+    from . import rce_hourly, rcem_scraper
+    return rce_hourly.estimate_current_month_feedin_price(
+        rcem_scraper._load_history(RCEM_HISTORY_PATH),
+        cache_path=RCE_HOURLY_CACHE_PATH, today=today)
+
+
+def _feedin_price_by_month(records: list, today: date, estimate=None) -> dict:
+    """{YYYY-MM: zł/kWh} z rekordów; bieżący miesiąc bez RCEm dostaje szacunek."""
+    prices = {f'{r.year}-{r.month:02d}': r.feedin_price_pln_kwh
+              for r in records if r.feedin_price_pln_kwh is not None}
+    current_ym = today.strftime('%Y-%m')
+    if current_ym not in prices:
+        est = (estimate or _current_feedin_estimate)(today)
+        if est.get('estimate') is not None:
+            prices[current_ym] = est['estimate']
+    return prices
+
+
+_DAILY_EXPORT_TTL_S = 3600
+_DAILY_EXPORT_MONTHS = 15     # linia dzienna sięga 12 mies. + zapas na niezaksięgowane miesiące
+_daily_export_cache: dict = {}
+
+
+def _deposit_daily_export(today: date) -> Optional[dict]:
+    """{date: kWh oddane} z dziennych statystyk HA, z cache w pamięci na 1 h.
+    Pusty wynik (get_ha_tariff_stats sam połyka błędy) nie trafia do cache."""
+    from dateutil.relativedelta import relativedelta
+    from . import live_reader, rce_hourly
+
+    start = (today.replace(day=1) - relativedelta(months=_DAILY_EXPORT_MONTHS)).isoformat()
+    cache = _daily_export_cache
+    if cache.get('start') == start and time.monotonic() - cache['at'] < _DAILY_EXPORT_TTL_S:
+        return cache['data']
+    stats = live_reader.get_ha_tariff_stats(
+        [rce_hourly.EXPORT_ENTITY], start=start, period='day').get(rce_hourly.EXPORT_ENTITY)
+    if not stats:
+        logger.warning('Depozyt: brak dziennych statystyk eksportu — bez linii dziennej')
+        return None
+    data = {date.fromisoformat(day): kwh for day, kwh in stats.items()}
+    cache.update(start=start, at=time.monotonic(), data=data)
+    return data
+
+
+def _deposit_sim_inputs(records: list, today: date, estimate=None) -> dict:
+    """Wejścia symulacji Taurona dla deposit.calculate(). Każda część liczona osobno:
+    błąd jednej daje None (i warning), reszta idzie dalej."""
+    current_ym = today.strftime('%Y-%m')
+    price_by_month: dict = {}
+    current_accrual_est = issue_dates = daily_export = None
+
+    try:
+        price_by_month = _feedin_price_by_month(records, today, estimate)
+        current = next((r for r in records if (r.year, r.month) == (today.year, today.month)), None)
+        price = price_by_month.get(current_ym)
+        if current is not None and current.exported_kwh is not None and price is not None:
+            current_accrual_est = round(current.exported_kwh * price, 2)
+    except Exception:
+        logger.warning('Depozyt: szacunek bieżącego miesiąca nie powiódł się', exc_info=True)
+        price_by_month = {f'{r.year}-{r.month:02d}': r.feedin_price_pln_kwh
+                          for r in records if r.feedin_price_pln_kwh is not None}
+
+    try:
+        from . import invoice_feed
+        from .ebok_client import _parse_date
+        issued = {d.signature: _parse_date(d.issued_on)
+                  for d in invoice_feed.load_documents(EBOK_DOCUMENTS_PATH)}
+        issue_dates = {sig: day for sig, day in issued.items() if day} or None
+        if issue_dates is None:
+            logger.warning('Depozyt: brak dat wystawienia z eBOK — przyjmuję koniec okresu + 10 dni')
+    except Exception:
+        logger.warning('Depozyt: daty wystawienia faktur z eBOK nieodczytane', exc_info=True)
+
+    try:
+        daily_export = _deposit_daily_export(today)
+    except Exception:
+        logger.warning('Depozyt: dzienny eksport z HA nie powiódł się', exc_info=True)
+
+    return {'current_accrual_est': current_accrual_est, 'issue_dates': issue_dates,
+            'daily_export': daily_export, 'price_by_month': price_by_month}
+
+
+def _deposit_sensor_values(deposit_result, current_accrual_est: Optional[float]) -> dict:
+    """Wartości `slug → stan` sensorów symulacji dla publish_roi(); brak prognozy → None."""
+    next_invoice = (deposit_result.next_invoice if deposit_result else None) or {}
+    return {'deposit_next_invoice_use': next_invoice.get('used'),
+            'deposit_after_next_invoice': next_invoice.get('after'),
+            'deposit_month_accrual_est': current_accrual_est}
 
 
 def _record_job(name: str, ok: bool, detail: str = '') -> None:
@@ -1417,16 +1510,9 @@ def main() -> None:
                 return None
 
             records = historic_store.load(HISTORIC_PATH)
-            rcem_by_month = {f'{r.year}-{r.month:02d}': r.feedin_price_pln_kwh
-                             for r in records if r.feedin_price_pln_kwh is not None}
             today = date.today()
             current_ym = today.strftime('%Y-%m')
-            if current_ym not in rcem_by_month:
-                _est = rce_hourly.estimate_current_month_feedin_price(
-                    rcem_scraper._load_history(RCEM_HISTORY_PATH),
-                    cache_path=RCE_HOURLY_CACHE_PATH, today=today)
-                if _est.get('estimate') is not None:
-                    rcem_by_month[current_ym] = _est['estimate']
+            rcem_by_month = _feedin_price_by_month(records, today)
 
             # Cennik sieci per miesiąc: faktura (peak/offpeak_gross realne) >
             # rekord (buy_price_pln_kwh, spłaszczone) > moduł taryf (bieżący
@@ -1603,16 +1689,23 @@ def main() -> None:
             )
             scrape_status = _rcem_scrape_status(_now)
 
+            # Jeden szacunek na poll — dzielą go depozyt i kafel r/r (wyjątek nie trafia do cache).
+            _feedin_estimate_once = functools.lru_cache(maxsize=1)(_current_feedin_estimate)
+
             # --- Depozyt prosumencki: ledger FIFO z przedawnieniem ---
             deposit_result = None
             deposit_refund_delta_annual = None
+            deposit_accrual_est = None
             try:
                 from . import deposit as _deposit
                 _invoices_effective = invoice_store.effective_by_month(invoice_store.load(INVOICE_PATH))
+                _sim_inputs = _deposit_sim_inputs(all_records, _now, _feedin_estimate_once)
+                deposit_accrual_est = _sim_inputs['current_accrual_est']
                 deposit_result = _deposit.calculate(
                     all_records,
                     _invoices_effective,
                     refund_cap=DEPOSIT_REFUND_PCT,
+                    **_sim_inputs,
                 )
                 # Hipotetyczny efekt przejścia na RCE godzinową: wyższy limit zwrotu
                 # depozytu (30% zamiast 20%) — wejście dla doradcy RCEm→RCE.
@@ -1644,7 +1737,8 @@ def main() -> None:
                             invoice_rates=_invoice_rates,
                             battery_expansion=_battery_state['summary'],
                             tariff_sim=_tariff_state['payload'],
-                            current_tariff=_current_tariff)
+                            current_tariff=_current_tariff,
+                            extra_values=_deposit_sensor_values(deposit_result, deposit_accrual_est))
 
             # --- Harmonogram mostów JIT (sensor jit_schedule; błąd nie zatrzymuje reszty) ---
             try:
@@ -1739,9 +1833,7 @@ def main() -> None:
                         _win_prev.get('produced'), _win_prev.get('exported'), _win_prev.get('imported'),
                         _prev_buy_price, _prev_feedin_price, arbitrage_pln=_prev_arb, system_kwp=SYSTEM_KWP)
 
-                    _feedin_est = rce_hourly.estimate_current_month_feedin_price(
-                        rcem_scraper._load_history(RCEM_HISTORY_PATH),
-                        cache_path=RCE_HOURLY_CACHE_PATH, today=_today_yoy)
+                    _feedin_est = _feedin_estimate_once(_today_yoy)
 
                     _mtd_cur_by_method = {
                         'estimate': yoy.build_period_metrics(
