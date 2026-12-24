@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.66.0] — 2026-12-24
+
+### Dodane
+- Cennik Tauron na 2027 (taryfy zatwierdzone przez Prezesa URE 17.12.2026, obowiązują 1.01–31.12.2027): nowe stawki
+  dystrybucji, opłaty jakościowej, OZE, kogeneracyjnej, sieciowej stałej i abonamentu (7,07 zł/mies. netto).
+  Ceny energii bez zmian. G13s ma stawki dystrybucji 2027; cena energii i opłata handlowa zostają z 2026
+  jako niepotwierdzone.
+
+### Zmienione
+- Pozycja „Abonament dystrybucyjny” nazywa się teraz „Abonament” (w 2027 jest częścią taryfy sprzedaży).
+
 ## [0.65.0] — 2026-12-12
 
 ### Dodane

@@ -354,11 +354,11 @@ def test_recommend_brak_last12():
 
 
 def test_po_koncu_cennika_liczy_do_ostatniego_miesiaca_i_oznacza(cat):
-    imp = {"2026-12-05T10": 1.0}
-    p = tj.compute_payload(imp, cat, TariffSettings(), {}, {}, {}, date(2027, 1, 15))
-    assert p["to"] == "2026-12"
-    assert p["catalog_ends"] == "2026-12"
-    assert p["months"]["2026-12"]["G12w"]["kwh"] == pytest.approx(1.0)
+    imp = {"2027-12-05T10": 1.0}
+    p = tj.compute_payload(imp, cat, TariffSettings(), {}, {}, {}, date(2028, 1, 15))
+    assert p["to"] == "2027-12"
+    assert p["catalog_ends"] == "2027-12"
+    assert p["months"]["2027-12"]["G12w"]["kwh"] == pytest.approx(1.0)
 
 
 def test_w_okresie_cennika_brak_catalog_ends(cat):

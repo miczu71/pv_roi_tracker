@@ -538,6 +538,86 @@
    "2026-10-01|G13|other": {
     "gross": 0.625701,
     "net": 0.5087
+   },
+   "2027-01-01|G11|all": {
+    "gross": 0.96384,
+    "net": 0.78361
+   },
+   "2027-01-01|G12w|offpeak": {
+    "gross": 0.630633,
+    "net": 0.51271
+   },
+   "2027-01-01|G12w|peak": {
+    "gross": 1.223001,
+    "net": 0.99431
+   },
+   "2027-01-01|G12|day": {
+    "gross": 1.069374,
+    "net": 0.86941
+   },
+   "2027-01-01|G12|night": {
+    "gross": 0.634692,
+    "net": 0.51601
+   },
+   "2027-01-01|G13s|summer_dayoff_night": {
+    "gross": 0.814149,
+    "net": 0.66191
+   },
+   "2027-01-01|G13s|summer_dayoff_offpeak": {
+    "gross": 0.245151,
+    "net": 0.19931
+   },
+   "2027-01-01|G13s|summer_dayoff_peak": {
+    "gross": 0.555849,
+    "net": 0.45191
+   },
+   "2027-01-01|G13s|summer_workday_night": {
+    "gross": 0.814149,
+    "net": 0.66191
+   },
+   "2027-01-01|G13s|summer_workday_offpeak": {
+    "gross": 0.519564,
+    "net": 0.42241
+   },
+   "2027-01-01|G13s|summer_workday_peak": {
+    "gross": 1.283886,
+    "net": 1.04381
+   },
+   "2027-01-01|G13s|winter_dayoff_night": {
+    "gross": 0.801849,
+    "net": 0.65191
+   },
+   "2027-01-01|G13s|winter_dayoff_offpeak": {
+    "gross": 0.61821,
+    "net": 0.50261
+   },
+   "2027-01-01|G13s|winter_dayoff_peak": {
+    "gross": 0.827064,
+    "net": 0.67241
+   },
+   "2027-01-01|G13s|winter_workday_night": {
+    "gross": 0.801849,
+    "net": 0.65191
+   },
+   "2027-01-01|G13s|winter_workday_offpeak": {
+    "gross": 0.989301,
+    "net": 0.80431
+   },
+   "2027-01-01|G13s|winter_workday_peak": {
+    "gross": 1.345263,
+    "net": 1.09371
+   },
+   "2027-01-01|G13|evening_peak": {
+    "gross": 1.478472,
+    "net": 1.20201
+   },
+   "2027-01-01|G13|morning_peak": {
+    "gross": 0.892623,
+    "net": 0.72571
+   },
+   "2027-01-01|G13|other": {
+    "gross": 0.627558,
+    "net": 0.51021
    }
   }
  },

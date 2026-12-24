@@ -3867,7 +3867,7 @@ const TFX_SECTIONS = [['now', 'Teraz'], ['rates', 'Stawki'], ['break', 'Rozbicie
 const TFX_COMP = [
   ['energy', 'Energia czynna', 'variable'], ['dist', 'Dystrybucja zmienna', 'variable'], ['quality', 'Jakościowa', 'variable'],
   ['oze', 'OZE', 'variable'], ['cogeneration', 'Kogeneracja', 'variable'], ['excise', 'Akcyza', 'variable'],
-  ['network', 'Sieciowa', 'fixed'], ['subscription_dist', 'Abonament dystrybucyjny', 'fixed'], ['capacity', 'Mocowa', 'fixed'],
+  ['network', 'Sieciowa', 'fixed'], ['subscription_dist', 'Abonament', 'fixed'], ['capacity', 'Mocowa', 'fixed'],
   ['transitional', 'Przejściowa', 'fixed'], ['sales_fee', 'Handlowa', 'fixed'], ['vat', 'VAT', 'vat'],
 ];
 const TFX_COLORS = ['#2563eb', '#16a34a', '#d97706', '#9333ea', '#0891b2', '#db2777', '#4b5563', '#65a30d', '#ea580c', '#0d9488', '#7c3aed', '#dc2626'];
@@ -4404,7 +4404,7 @@ const _TP_TARIFFS = ['G11', 'G12', 'G12w', 'G13'];
 const _TP_SCALARS = [['quality_net', 'Jakościowa (zł/kWh netto)'], ['oze_net', 'OZE (zł/kWh netto)'],
   ['cogeneration_net', 'Kogeneracja (zł/kWh netto)'], ['excise_net', 'Akcyza (zł/kWh netto)']];
 const _TP_FIXED = [['network_1ph', 'Sieciowa 1-faz. (zł/mies. netto)'], ['network_3ph', 'Sieciowa 3-faz. (zł/mies. netto)'],
-  ['subscription_dist', 'Abonament dystrybucyjny (zł/mies. netto)']];
+  ['subscription_dist', 'Abonament (zł/mies. netto)']];
 let _tpFormTariff = null;
 
 function _tpNum(id, label, val, extra) {

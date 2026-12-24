@@ -101,21 +101,21 @@ def test_only_non_none_fields_included(store_path):
 
 
 def test_manual_override_inherits_catalog_fields(tmp_path):
-    """Korekta 2027-01 z samym gross_peak/offpeak zmienia tylko ceny brutto; opłaty stałe
+    """Korekta 2028-01 z samym gross_peak/offpeak zmienia tylko ceny brutto; opłaty stałe
     zostają z katalogu (ostatni okres katalogu dla dni po jego końcu). Brak faktur."""
     module = web._tariff_module()
-    day = date(2027, 1, 1)
+    day = date(2028, 1, 1)
     patch = tariff_overrides.entry_to_patch({'peak_gross': 1.31, 'offpeak_gross': 0.67}, module, day)
     ov_path = tmp_path / 'tariff_overrides_inh.json'
-    tariff_overrides.save([{'from': '2027-01-01', 'to': None, 'note': 'nowe gross', 'patch': patch}],
+    tariff_overrides.save([{'from': '2028-01-01', 'to': None, 'note': 'nowe gross', 'patch': patch}],
                           ov_path)
     web.set_tariff_overrides_path(ov_path)
 
-    rates = web.latest_invoice_rates(_today=date(2027, 6, 1))
-    assert rates.get('peak_gross') == pytest.approx(1.31, abs=1e-4)       # z korekty 2027-01
-    assert rates.get('offpeak_gross') == pytest.approx(0.67, abs=1e-4)    # z korekty 2027-01
-    assert rates.get('fixed_abonament_net') == pytest.approx(0.0, abs=1e-3)  # z katalogu (okres od 2026-10: abonament 0)
-    assert rates.get('fixed_stalysieciowy_net') == pytest.approx(10.86, abs=1e-3)  # z katalogu
+    rates = web.latest_invoice_rates(_today=date(2028, 6, 1))
+    assert rates.get('peak_gross') == pytest.approx(1.31, abs=1e-4)       # z korekty 2028-01
+    assert rates.get('offpeak_gross') == pytest.approx(0.67, abs=1e-4)    # z korekty 2028-01
+    assert rates.get('fixed_abonament_net') == pytest.approx(7.07, abs=1e-3)  # z katalogu (okres od 2027-01)
+    assert rates.get('fixed_stalysieciowy_net') == pytest.approx(13.20, abs=1e-3)  # z katalogu
 
 
 def test_latest_invoice_rates_priority(tmp_path):

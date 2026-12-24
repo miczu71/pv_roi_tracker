@@ -112,9 +112,9 @@ def test_confidence_unconfirmed_for_2025(g12w):
 
 
 def test_period_after_catalog_end_is_assumed_not_error(g12w):
-    p = g12w.price_at(_at(2027, 3, 10, 12))
-    assert p.confidence == 'assumed' and p.period_from == '2026-10-01'
-    assert round(p.gross, 4) == 1.2304
+    p = g12w.price_at(_at(2028, 3, 10, 12))
+    assert p.confidence == 'assumed' and p.period_from == '2027-01-01'
+    assert round(p.gross, 4) == 1.223
 
 
 def test_before_catalog_start_raises(g12w):

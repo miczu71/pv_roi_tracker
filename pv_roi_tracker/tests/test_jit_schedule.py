@@ -264,7 +264,7 @@ def test_zdegradowane_power_kw_rowne_usable_daje_min(cat):
 
 
 def test_mosty_po_koncu_katalogu_maja_ceny_assumed(cat):
-    res = js.bridges('G13', date(2027, 1, 4), cat, CFG)   # poniedziałek
+    res = js.bridges('G13', date(2028, 1, 3), cat, CFG)   # poniedziałek
     assert res['confidence'] == 'assumed'
     assert res['peaks'] and res['bridges']
     assert 'confidence' not in js.bridges('G13', date(2026, 11, 4), cat, CFG)

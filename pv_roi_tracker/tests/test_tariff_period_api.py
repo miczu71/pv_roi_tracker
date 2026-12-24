@@ -36,10 +36,10 @@ def test_guard_get_not_assumed_today(client, monkeypatch):
 
 
 def test_guard_get_assumed_after_catalog_end(client, monkeypatch):
-    _fake_now(monkeypatch, 2027, 3, 10)
+    _fake_now(monkeypatch, 2028, 3, 10)
     j = client.get('/api/tariff_guard').get_json()
     assert j['assumed']['active'] is True
-    assert j['assumed']['period_valid_to'] == '2026-12-31'
+    assert j['assumed']['period_valid_to'] == '2027-12-31'
 
 
 def test_guard_get_returns_state(client, tmp_path):

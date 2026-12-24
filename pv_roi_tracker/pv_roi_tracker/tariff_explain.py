@@ -23,7 +23,7 @@ ALL_KEYS = VARIABLE_KEYS + FIXED_KEYS + ('vat',)
 LABELS = {
     'energy': 'Energia czynna', 'dist': 'Dystrybucja zmienna', 'quality': 'Jakościowa', 'oze': 'OZE',
     'cogeneration': 'Kogeneracja', 'excise': 'Akcyza', 'network': 'Sieciowa',
-    'subscription_dist': 'Abonament dystrybucyjny', 'capacity': 'Mocowa', 'transitional': 'Przejściowa',
+    'subscription_dist': 'Abonament', 'capacity': 'Mocowa', 'transitional': 'Przejściowa',
     'sales_fee': 'Handlowa', 'vat': 'VAT',
 }
 UNIT_VAR, UNIT_FIX = 'zł/kWh', 'zł/mies.'

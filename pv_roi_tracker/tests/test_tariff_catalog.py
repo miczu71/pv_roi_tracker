@@ -135,7 +135,7 @@ def test_okres_brak(cat):
     with pytest.raises(LookupError):
         period_for(cat, date(2024, 12, 31))
     with pytest.raises(LookupError):
-        period_for(cat, date(2027, 1, 1))
+        period_for(cat, date(2028, 1, 1))
 
 
 def test_okres_zwraca_kopie_i_overrides_gleboko(cat):
@@ -240,6 +240,18 @@ def test_rates_brak_akcyzy_to_valueerror(cat):
     with pytest.raises(ValueError):
         rates_per_kwh("G12w", p, "peak")
 
+
+
+# ── 2027 ─────────────────────────────────────────────────────────────────────
+
+def test_g13_stawki_i_oplaty_stale_2027(cat):
+    p = period_for(cat, date(2027, 1, 4))
+    for zone, gross in (("morning_peak", 0.8926), ("evening_peak", 1.4785), ("other", 0.6276)):
+        r = rates_per_kwh("G13", p, zone)
+        assert (r["energy"] + r["dist"] + r["fees"]) * 1.23 == pytest.approx(gross, abs=5e-5)
+    f = fixed_monthly(p, TariffSettings(), "G13")
+    assert sum(f.values()) * 1.23 == pytest.approx(54.51, abs=5e-3)
+    assert p["sources"] == ["I", "J"]
 
 
 # ── G13s (E1: oferta „Tanie godziny”) ────────────────────────────────────────
@@ -352,7 +364,7 @@ def test_period_for_assumed_w_katalogu_nie_jest_przyjety():
 def test_period_for_assumed_po_koncu_katalogu_daje_ostatni_okres():
     cat = tc.load_catalog()
     last_end = date.fromisoformat(tc.catalog_end(cat))
-    period, assumed = tc.period_for_assumed(cat, date(2027, 1, 4))
+    period, assumed = tc.period_for_assumed(cat, date(2028, 1, 4))
     assert assumed is True
     assert period == tc.period_for(cat, last_end)
 
@@ -369,6 +381,6 @@ def test_period_for_lista_korekt_z_datami():
     assert tc.period_for(cat, date(2026, 11, 10), ovs)['energy_net']['G13']['other'] == 0.5
     assert tc.period_for(cat, date(2026, 11, 21), ovs)['energy_net']['G13']['other'] == base
     # po końcu katalogu korekta nadal obowiązuje wg daty dnia
-    ovs2 = [{'from': '2027-01-01', 'to': None, 'patch': {'energy_net': {'G13': {'other': 0.7}}}}]
-    assert tc.period_for_assumed(cat, date(2027, 1, 4), ovs2)[0]['energy_net']['G13']['other'] == 0.7
+    ovs2 = [{'from': '2028-01-01', 'to': None, 'patch': {'energy_net': {'G13': {'other': 0.7}}}}]
+    assert tc.period_for_assumed(cat, date(2028, 1, 4), ovs2)[0]['energy_net']['G13']['other'] == 0.7
     assert tc.period_for_assumed(cat, date(2026, 12, 4), ovs2)[0]['energy_net']['G13']['other'] == base
