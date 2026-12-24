@@ -19,6 +19,10 @@ Kto korzysta: domownik w panelu add-onu i w HA. Wszystko liczy się samo, add-on
 - Wydania przez `release` (bump `config.yaml` i `__init__.py`, CHANGELOG, README, published). Przed każdym: `simplify`, `code-review`. Restart HA niepotrzebny.
 
 ## E1: nowy cennik po 1.01 (cel ok. 30 min, `sonnet-worker`)
+- **Status: ZROBIONE 2026-12-24** (commit `5bcbeb6`; pełny pytest 1775 passed, 23 skipped; verifier APPROVE ×2).
+  Dodatkowo: opłaty stałe miesiąca z fakturami częściowymi (`~cz~`) są sumowane. Na żywo 0.66.0 pokazuje dziś fałszywy
+  dryf `fixed_net` 13.96 vs 34.91 (listopad: 2.32 + 18.62 + 13.96) — zniknie po wydaniu 1.0.0.
+  Poza zakresem: `web._derive_tariff_changes` bierze opłaty stałe tylko z rekordu głównego (zgłosić w raporcie wydania).
 Reguła: **cennik z okresu nowszego niż faktura wygrywa z fakturą.**
 - `web.py:latest_invoice_rates`: warstwę faktury stosuj tylko wtedy, gdy początek okresu katalogu dla dziś (`module._period_info(day)[1]`, udostępniony publiczną metodą w `tariff_module.py`) nie jest późniejszy niż koniec okresu faktury (`invoice_store._period_range`; bez okresu: koniec miesiąca z klucza). Warstwa ręcznych korekt bez zmian.
 - `web.py:_build_tariff_drift`: stawki porównawcze (`legacy_rates`, `_g13_catalog_rates`) bierz na datę końca okresu faktury zamiast na dziś.
