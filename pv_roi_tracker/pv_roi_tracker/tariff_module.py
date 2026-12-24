@@ -106,6 +106,10 @@ class TariffModule:
         self._info_cache[day] = info
         return info
 
+    def period_on(self, day: date) -> dict:
+        """Okres cennika obowiązujący w dniu, po korektach (po końcu katalogu — ostatni)."""
+        return self._period_info(day)[0]
+
     def period_start_on(self, day: date) -> date:
         """Początek okresu katalogu obowiązującego w dniu (po końcu katalogu — ostatniego okresu);
         `LookupError` przed początkiem katalogu."""

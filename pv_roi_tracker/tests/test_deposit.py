@@ -435,6 +435,7 @@ def test_next_invoice_takes_whole_remaining_balance():
     assert nxt['available'] == pytest.approx(40.0)
     # 240 kWh / 12 dni × 31 dni × (55 zł / 50 kWh)
     assert nxt['energy_cost_proj'] == pytest.approx(682.0)
+    assert (nxt['kwh'], nxt['basis_ym']) == (pytest.approx(620.0), '2026-12')
     assert nxt['used'] == pytest.approx(40.0)
     assert nxt['after'] == pytest.approx(0.0)
     assert nxt['pending_after'] == pytest.approx(1.5)
@@ -696,3 +697,17 @@ def test_shadow_with_two_month_lag_posts_earlier_accrual():
     rows = _shadow_ledger([('2026-05', _inv('L/1', '2026-05', prev=0.0, used=0.0, capped=True))],
                           {'2026-03': 7.0, '2026-04': 9.0}, 2)
     assert rows[0]['accrued'] == pytest.approx(7.0)
+
+
+def test_next_invoice_basis_is_closed_month_or_none():
+    records, invoices = _season_fixture()
+    for r in records:
+        r.purchased_kwh = None
+    nxt = calculate(records, invoices, today=date(2026, 12, 12)).next_invoice
+    assert (nxt['kwh'], nxt['basis_ym']) == (None, None)
+    records.append(_rec(2027, 1))
+    records[-2].purchased_kwh = 123.456
+    closed_ym = f'{records[-2].year}-{records[-2].month:02d}'
+    nxt = calculate(records, invoices, today=date(2027, 1, 5)).next_invoice
+    assert nxt['billing_ym'] == closed_ym
+    assert (nxt['kwh'], nxt['basis_ym']) == (123.46, closed_ym)

@@ -296,13 +296,14 @@ def _next_invoice(
     # Koszt energii: zużycie × cena z ostatniej faktury. Zamknięty miesiąc z rekordem
     # bierze jego zużycie, inaczej dzienne tempo z bieżącego miesiąca.
     y, m = int(billing_ym[:4]), int(billing_ym[5:7])
-    kwh = None
+    kwh = basis_ym = None
     closed = by_ym.get(billing_ym) if billing_ym < current_ym else None
     curr = by_ym.get(current_ym)
     if closed is not None and closed.purchased_kwh is not None:
-        kwh = closed.purchased_kwh
+        kwh, basis_ym = closed.purchased_kwh, billing_ym
     elif curr is not None and curr.purchased_kwh is not None:
         kwh = curr.purchased_kwh / today.day * calendar.monthrange(y, m)[1]
+        basis_ym = current_ym
     sale = last_inv.get('energy_sale_gross_pln')
     imported = last_inv.get('imported_kwh')
     cost = round(kwh * sale / imported, 2) if kwh is not None and sale is not None and imported else None
@@ -318,6 +319,8 @@ def _next_invoice(
         'accrual_ym': accrual_ym,
         'accrued': _r2(accrued),
         'estimated': estimated,
+        'kwh': _r2(kwh),
+        'basis_ym': basis_ym,
         'available': available,
         'energy_cost_proj': cost,
         'used': used,

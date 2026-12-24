@@ -521,15 +521,44 @@ def test_deposit_sim_inputs_bez_snapshotu_ebok(monkeypatch, tmp_path):
 def test_deposit_sensor_values_znosi_brak_prognozy():
     from types import SimpleNamespace
     empty = {'deposit_next_invoice_use': None, 'deposit_after_next_invoice': None,
-             'deposit_month_accrual_est': None}
+             'deposit_month_accrual_est': None, 'next_invoice_amount': None}
     assert main_module._deposit_sensor_values(None, None) == empty
     assert main_module._deposit_sensor_values(SimpleNamespace(next_invoice=None), None) == empty
     partial = SimpleNamespace(next_invoice={'used': None, 'after': None})
     assert main_module._deposit_sensor_values(partial, 7.5) == {**empty, 'deposit_month_accrual_est': 7.5}
-    full = SimpleNamespace(next_invoice={'used': 3.0, 'after': 0.0})
+    full = SimpleNamespace(next_invoice={'used': 3.0, 'after': 0.0, 'amount_due_proj': 550.53})
     assert main_module._deposit_sensor_values(full, 7.5) == {
         'deposit_next_invoice_use': 3.0, 'deposit_after_next_invoice': 0.0,
-        'deposit_month_accrual_est': 7.5}
+        'deposit_month_accrual_est': 7.5, 'next_invoice_amount': 550.53}
+
+
+def test_attach_invoice_forecast_bierze_rekord_bazowy(monkeypatch):
+    from types import SimpleNamespace
+    from pv_roi_tracker import invoice_forecast
+    seen = []
+    monkeypatch.setattr(invoice_forecast, 'forecast_amount',
+                        lambda ni, rec, mod: seen.append((rec, mod)) or {'amount_due_proj': 1.0})
+    records = [SimpleNamespace(year=2026, month=1), SimpleNamespace(year=2026, month=2)]
+    result = SimpleNamespace(next_invoice={'basis_ym': '2026-02'})
+    main_module._attach_invoice_forecast(result, records, lambda: 'moduł')
+    assert seen == [(records[1], 'moduł')]
+    assert result.next_invoice['amount_due_proj'] == 1.0
+    main_module._attach_invoice_forecast(None, records, lambda: 'moduł')
+    main_module._attach_invoice_forecast(SimpleNamespace(next_invoice=None), records, lambda: 'moduł')
+    assert len(seen) == 1
+
+
+def test_attach_invoice_forecast_wyjatek_daje_none(caplog):
+    from types import SimpleNamespace
+    result = SimpleNamespace(next_invoice={'used': 3.0, 'basis_ym': None})
+
+    def boom():
+        raise RuntimeError('brak katalogu')
+
+    main_module._attach_invoice_forecast(result, [], boom)
+    assert result.next_invoice == {'used': 3.0, 'basis_ym': None, 'distribution_proj': None,
+                                   'fixed_proj': None, 'amount_due_proj': None}
+    assert 'Prognoza faktury' in caplog.text
 
 
 def test_deposit_sim_wynik_z_wejsciami_jest_serializowalny(monkeypatch, tmp_path):

@@ -394,12 +394,29 @@ def _deposit_sim_inputs(records: list, today: date, estimate=None) -> dict:
             'daily_export': daily_export, 'price_by_month': price_by_month}
 
 
+def _attach_invoice_forecast(deposit_result, records: list, module_now) -> None:
+    """Dokłada do `next_invoice` prognozę kwoty do zapłaty; błąd daje pola None."""
+    next_invoice = deposit_result.next_invoice if deposit_result else None
+    if not next_invoice:
+        return
+    fields = dict.fromkeys(('distribution_proj', 'fixed_proj', 'amount_due_proj'))
+    try:
+        from . import invoice_forecast
+        basis = next((r for r in records
+                      if f'{r.year}-{r.month:02d}' == next_invoice.get('basis_ym')), None)
+        fields.update(invoice_forecast.forecast_amount(next_invoice, basis, module_now()))
+    except Exception:
+        logger.exception('Prognoza faktury nie powiodła się')
+    next_invoice.update(fields)
+
+
 def _deposit_sensor_values(deposit_result, current_accrual_est: Optional[float]) -> dict:
     """Wartości `slug → stan` sensorów symulacji dla publish_roi(); brak prognozy → None."""
     next_invoice = (deposit_result.next_invoice if deposit_result else None) or {}
     return {'deposit_next_invoice_use': next_invoice.get('used'),
             'deposit_after_next_invoice': next_invoice.get('after'),
-            'deposit_month_accrual_est': current_accrual_est}
+            'deposit_month_accrual_est': current_accrual_est,
+            'next_invoice_amount': next_invoice.get('amount_due_proj')}
 
 
 def _record_job(name: str, ok: bool, detail: str = '') -> None:
@@ -1718,6 +1735,8 @@ def main() -> None:
             except Exception:
                 logger.exception('Deposit ledger failed — continuing')
                 _record_job('deposit', False, 'ledger depozytu nie powiódł się')
+
+            _attach_invoice_forecast(deposit_result, all_records, _tariff_module_now)
 
             # Computed once and reused below for the tariff comparison too —
             # both happen in this same poll cycle against the same invoice data.

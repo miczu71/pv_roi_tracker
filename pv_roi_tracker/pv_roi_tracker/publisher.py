@@ -82,6 +82,7 @@ _SENSORS: list[_Sensor] = [
     _Sensor('deposit_next_invoice_use',   'PV Deposit Next Invoice Use',    None,                          'PLN',  'monetary', None,      'mdi:invoice-text-minus-outline'),
     _Sensor('deposit_after_next_invoice', 'PV Deposit After Next Invoice',  None,                          'PLN',  'monetary', None,      'mdi:piggy-bank-outline'),
     _Sensor('deposit_month_accrual_est',  'PV Deposit Month Accrual Est',   None,                          'PLN',  'monetary', None,      'mdi:cash-clock'),
+    _Sensor('next_invoice_amount',        'PV Next Invoice Amount',         None,                          'PLN',  'monetary', None,      'mdi:invoice-text-clock-outline'),
     # Rozbudowa magazynu — symulacja drugiego modułu (v0.30.0)
     _Sensor('battery_expansion_savings',  'PV Battery Expansion Avg Savings', None,                        'PLN',  'monetary', None,      'mdi:battery-plus'),
     _Sensor('battery_expansion_payback',  'PV Battery Expansion Payback',   None,                          'years', None,      'measurement',      'mdi:battery-clock'),
@@ -217,7 +218,7 @@ def _tariff_sim_value(slug: str, tariff_sim: Optional[dict]) -> Any:
 
 
 _DEPOSIT_SIM_SLUGS = ('deposit_next_invoice_use', 'deposit_after_next_invoice',
-                      'deposit_month_accrual_est')
+                      'deposit_month_accrual_est', 'next_invoice_amount')
 
 
 def _render_value(sensor: _Sensor, result: RoiResult,

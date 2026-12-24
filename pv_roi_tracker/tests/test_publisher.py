@@ -312,6 +312,7 @@ _DEPOSIT_SIM_SENSORS = {
     'deposit_next_invoice_use': 'PV Deposit Next Invoice Use',
     'deposit_after_next_invoice': 'PV Deposit After Next Invoice',
     'deposit_month_accrual_est': 'PV Deposit Month Accrual Est',
+    'next_invoice_amount': 'PV Next Invoice Amount',
 }
 
 
@@ -326,13 +327,15 @@ def test_publish_roi_publikuje_sensory_symulacji_depozytu(result):
     pub = _pub_connected()
     pub.publish_roi(result, extra_values={'deposit_next_invoice_use': 12.34,
                                           'deposit_after_next_invoice': 0.0,
-                                          'deposit_month_accrual_est': 56.7})
+                                          'deposit_month_accrual_est': 56.7,
+                                          'next_invoice_amount': 550.53})
     sent = {c.args[0]: c.args[1] for c in pub._client.publish.call_args_list}
     values = {slug: next(v for t, v in sent.items() if t.endswith(f'/{slug}/state'))
               for slug in _DEPOSIT_SIM_SENSORS}
     assert values == {'deposit_next_invoice_use': '12.34',
                       'deposit_after_next_invoice': '0.0',
-                      'deposit_month_accrual_est': '56.7'}
+                      'deposit_month_accrual_est': '56.7',
+                      'next_invoice_amount': '550.53'}
 
 
 def test_deposit_sim_sensory_bez_wartosci_to_none(result):

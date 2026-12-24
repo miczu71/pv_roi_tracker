@@ -1928,11 +1928,15 @@ function renderDepSimCard(dep) {
     niHtml = lbl('Następna faktura') + sub('Brak danych o następnej fakturze.');
   } else {
     niHtml = lbl('Następna faktura') +
-      val(dash(ni.billing_ym)) +
-      sub('spodziewana data: ' + dateTxt(ni.expected_issue)) +
-      (ni.estimated ? ' <span class="badge badge-pending">szacunek</span>' : '') +
+      val(pln(ni.amount_due_proj, 2)) +
+      '<span class="badge badge-pending">szacunek</span>' +
+      sub('do zapłaty za ' + dash(ni.billing_ym) + ', spodziewana data: ' + dateTxt(ni.expected_issue)) +
+      '<div style="font-size:11px;margin-top:6px">energia: <b>' + pln(ni.energy_cost_proj, 2) + '</b><br>' +
+      'dystrybucja: <b>' + pln(ni.distribution_proj, 2) + '</b><br>' +
+      'opłaty stałe: <b>' + pln(ni.fixed_proj, 2) + '</b><br>' +
+      'minus depozyt: <b>' + pln(ni.used, 2) + '</b></div>' +
+      (ni.estimated ? '<div style="margin-top:6px"><span class="badge badge-pending">zasilenie: szacunek</span></div>' : '') +
       '<div style="font-size:11px;margin-top:6px">dostępne: <b>' + pln(ni.available, 2) + '</b><br>' +
-      'prognoza kosztu energii: <b>' + pln(ni.energy_cost_proj, 2) + '</b><br>' +
       'zdejmie: <b>' + pln(ni.used, 2) + '</b><br>' +
       'zostanie: <b>' + pln(ni.after, 2) + '</b></div>';
   }
@@ -3623,6 +3627,7 @@ const _DOCS_HTML = `
 <tr><td><code>pv_roi_tracker_deposit_expiring_30d</code></td><td>Depozyt wygasający w ciągu 30 dni</td><td>PLN</td></tr>
 <tr><td><code>pv_roi_tracker_deposit_next_invoice_use</code></td><td>Depozyt zdejmowany na następnej fakturze (symulacja Tauron)</td><td>PLN</td></tr>
 <tr><td><code>pv_roi_tracker_deposit_after_next_invoice</code></td><td>Depozyt po następnej fakturze (symulacja Tauron)</td><td>PLN</td></tr>
+<tr><td><code>pv_roi_tracker_next_invoice_amount</code></td><td>Szacowana kwota do zapłaty następnej faktury (brutto)</td><td>PLN</td></tr>
 <tr><td><code>pv_roi_tracker_deposit_month_accrual_est</code></td><td>Szacowane zasilenie depozytu w bieżącym miesiącu</td><td>PLN</td></tr>
 <tr><td><code>pv_roi_tracker_health</code></td><td>Stan zdrowia dodatku (ok/degraded/error)</td><td>—</td></tr>
 <tr><td><code>pv_roi_tracker_rate_energy_peak_net</code></td><td>Stawka energii szczyt netto</td><td>PLN/kWh</td></tr>
