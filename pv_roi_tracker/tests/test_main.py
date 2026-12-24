@@ -16,7 +16,7 @@ from pv_roi_tracker.main import (
     previous_month, month_present, month_has_data,
     _months_since_commissioning, _heal_month_if_needed, _heal_action,
     _format_heatpump_push_line, _ebok_missing_documents, MAX_NEW_PER_SYNC,
-    _baseline_tariff, _periods_peak_fn,
+    _baseline_tariff, _periods_fns,
 )
 from pv_roi_tracker.models import MonthlyRecord
 
@@ -246,7 +246,7 @@ def test_ebok_missing_documents_over_limit_flags_overflow():
     assert len(missing) == 6 and over is True
 
 
-# ── wiring taryfy: _baseline_tariff / _periods_peak_fn ──────────────────────────
+# ── wiring taryfy: _baseline_tariff / _periods_fns ──────────────────────────
 
 def _periods_file(tmp_path, monkeypatch, periods, override=''):
     from pv_roi_tracker import main, tariff_history
@@ -273,15 +273,15 @@ def test_baseline_tariff_override_wins(tmp_path, monkeypatch):
     assert _baseline_tariff() == 'G11'
 
 
-def test_periods_peak_fn_none_without_periods(tmp_path, monkeypatch):
+def test_periods_fns_none_without_periods(tmp_path, monkeypatch):
     _periods_file(tmp_path, monkeypatch, [])
-    assert _periods_peak_fn() is None
+    assert _periods_fns()[0] is None
 
 
-def test_periods_peak_fn_callable_with_periods(tmp_path, monkeypatch):
+def test_periods_fns_callable_with_periods(tmp_path, monkeypatch):
     from datetime import datetime
     _periods_file(tmp_path, monkeypatch, [{'tariff': 'G11', 'from': None}])
-    fn = _periods_peak_fn()
+    fn = _periods_fns()[0]
     assert fn(datetime(2026, 11, 3, 3)) is True  # G11: jedna strefa = szczyt
 
 
@@ -363,7 +363,7 @@ def test_payment_status_payload_without_payments_block(monkeypatch, tmp_path):
         'active': None, 'last_payment': None, 'mismatches': []}
 
 
-def test_periods_peak_fn_override_g13_traktuje_szczyt_jak_szczyt(tmp_path, monkeypatch):
+def test_periods_fns_override_g13_traktuje_szczyt_jak_szczyt(tmp_path, monkeypatch):
     from datetime import datetime
     from pv_roi_tracker import main as m
 
@@ -374,7 +374,7 @@ def test_periods_peak_fn_override_g13_traktuje_szczyt_jak_szczyt(tmp_path, monke
 
     monkeypatch.setattr(m, 'date', _FakeDate)
     _periods_file(tmp_path, monkeypatch, [], override='G13')   # historia pusta + override G13 od dziś
-    fn = _periods_peak_fn()
+    fn = _periods_fns()[0]
     assert fn is not None
     assert fn(datetime(2026, 11, 3, 8)) is True    # wtorek, zimowy szczyt poranny G13
     assert fn(datetime(2026, 11, 3, 14)) is False  # wtorek, pozasz. G13

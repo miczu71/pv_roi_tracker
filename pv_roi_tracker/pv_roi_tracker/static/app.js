@@ -1942,7 +1942,6 @@ function renderDepSimCard(dep) {
       'minus depozyt: <b>' + pln(ni.used, 2) + '</b></div>' +
       (ni.estimated ? '<div style="margin-top:6px"><span class="badge badge-pending">zasilenie: szacunek</span></div>' : '') +
       '<div style="font-size:11px;margin-top:6px">dostępne: <b>' + pln(ni.available, 2) + '</b><br>' +
-      'zdejmie: <b>' + pln(ni.used, 2) + '</b><br>' +
       'zostanie: <b>' + pln(ni.after, 2) + '</b></div>';
   }
 

@@ -856,14 +856,8 @@ _RATE_FIELDS = [
 
 def _invoice_period_end(key: str, invoice: dict):
     """Ostatni dzień okresu faktury; bez czytelnego okresu — koniec miesiąca z klucza 'YYYY-MM'."""
-    import calendar
-    from datetime import date as _date
-    from .invoice_store import _period_range
-    rng = _period_range(invoice.get('billing_period_raw'))
-    if rng is not None:
-        return _date(*rng[1])
-    year, month = int(key[:4]), int(key[5:7])
-    return _date(year, month, calendar.monthrange(year, month)[1])
+    from .invoice_store import period_bounds
+    return period_bounds(invoice.get('billing_period_raw'), int(key[:4]), int(key[5:7]))[1]
 
 
 def _catalog_newer_than_invoice(module, today, invoice_end) -> bool:
@@ -889,11 +883,7 @@ def _with_month_fixed(key: str, invoice: dict) -> dict:
         return invoice
     if not parts:
         return invoice
-    out = dict(invoice)
-    for field in _FIXED_RATE_FIELDS:
-        values = [r[field] for r in [invoice, *parts] if r.get(field) is not None]
-        out[field] = round(sum(values), 2) if values else None
-    return out
+    return {**invoice, **_is.sum_parts([invoice, *parts], _FIXED_RATE_FIELDS, 2)}
 
 
 def latest_invoice_rates(real: Optional[dict] = None, _today=None) -> dict:
@@ -2018,7 +2008,6 @@ def historic_apply_sc_reprice():
         return jsonify({'ok': False, 'error': str(exc)}), 500
 
 
-_G13_CSV_ZONE_KEYS = ('morning_peak', 'evening_peak', 'other')
 
 
 def _purchase_zone_cols(record) -> list:
@@ -2029,8 +2018,9 @@ def _purchase_zone_cols(record) -> list:
     offpeak+other] (brakujące = 0, wynik zaokrąglony do 3 miejsc). Inaczej
     [purchased_kwh_peak, None, purchased_kwh_offpeak]; None to pusta komórka, nie 0.
     """
+    from .historic_store import THREE_ZONE_NAMES
     zones = record.purchased_kwh_zones
-    if zones and any(zones.get(k) is not None for k in _G13_CSV_ZONE_KEYS):
+    if zones and any(zones.get(k) is not None for k in THREE_ZONE_NAMES):
         def v(k):
             return zones.get(k) or 0
         cols = [v('peak') + v('morning_peak'), v('evening_peak'), v('offpeak') + v('other')]

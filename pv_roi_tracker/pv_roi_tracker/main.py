@@ -259,10 +259,6 @@ def _periods_fns() -> tuple:
     return _tz.peak_fn(periods, catalog), _tz.zone_fn(periods, catalog)
 
 
-def _periods_peak_fn():
-    return _periods_fns()[0]
-
-
 _HOUR_PRICE_WARNED: set = set()
 
 

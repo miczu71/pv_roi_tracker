@@ -37,9 +37,11 @@ def _distribution(module: TariffModule, day: date, tariff: str, kwh: float, reco
     split = _zone_kwh(record, period['dist_var_net'].get(tariff) or {}, kwh)
     if split is None:
         return None
-    per_kwh = sum(tc._scalar(period, key) for key in ('quality_net', 'oze_net', 'cogeneration_net'))
-    net = sum(k * (tc.rates_per_kwh(tariff, period, zone)['dist'] + per_kwh)
-              for zone, k in split.items())
+    excise = tc._scalar(period, 'excise_net')
+    net = 0.0
+    for zone, k in split.items():
+        r = tc.rates_per_kwh(tariff, period, zone)
+        net += k * (r['dist'] + r['fees'] - excise)
     return round(net * module.vat, 2)
 
 

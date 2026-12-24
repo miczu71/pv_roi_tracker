@@ -14,7 +14,7 @@ import re
 import shutil
 import time
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -215,6 +215,14 @@ def _period_range(raw: Optional[str]) -> Optional[tuple]:
         return None
     a, b = found[0], found[1]
     return (int(a[2]), int(a[1]), int(a[0])), (int(b[2]), int(b[1]), int(b[0]))
+
+
+def period_bounds(raw: Optional[str], year: int, month: int) -> tuple:
+    """(pierwszy, ostatni) dzień okresu faktury; bez czytelnego okresu — cały miesiąc."""
+    rng = _period_range(raw)
+    if rng is not None:
+        return date(*rng[0]), date(*rng[1])
+    return date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
 
 
 def period_covers_month(billing_period_raw: Optional[str], year: int, month: int) -> bool:
@@ -469,16 +477,21 @@ _KWH_FIELDS = ('imported_kwh', 'exported_kwh', 'imported_kwh_peak', 'imported_kw
                'imported_kwh_morning', 'imported_kwh_evening', 'imported_kwh_other')
 
 
+def sum_parts(records: list, fields, ndigits: int) -> dict:
+    """Suma pól po rekordach miesiąca (główny + części). Pole None, gdy żaden rekord go nie podaje."""
+    out = {}
+    for f in fields:
+        vals = [r[f] for r in records if r.get(f) is not None]
+        out[f] = round(sum(vals), ndigits) if vals else None
+    return out
+
+
 def combined_kwh(stored: dict, month_key: str) -> dict:
     """Suma kWh faktury 'YYYY-MM' i jej części ('~cz~'): miesiąc rozliczony dwiema fakturami
-    (zmiana taryfy) ma w historic.json sumę. Pole None, gdy żadna faktura go nie podaje."""
+    (zmiana taryfy) ma w historic.json sumę."""
     recs = [stored[month_key]] if month_key in stored else []
     recs += [stored[k] for k in part_keys(stored, month_key)]
-    out = {}
-    for f in _KWH_FIELDS:
-        vals = [r[f] for r in recs if r.get(f) is not None]
-        out[f] = round(sum(vals), 3) if vals else None
-    return out
+    return sum_parts(recs, _KWH_FIELDS, 3)
 
 
 def month_data(stored: dict, month_key: str) -> InvoiceData:

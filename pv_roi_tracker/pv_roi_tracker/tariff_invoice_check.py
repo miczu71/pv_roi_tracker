@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import tariff_catalog as tc
 from .battery_store import _atomic_write
-from .invoice_store import _period_range
+from .invoice_store import period_bounds
 from .tariff_zones import THREE_ZONE_TARIFFS
 
 logger = logging.getLogger(__name__)
@@ -49,12 +49,8 @@ def _check_g13(module, ym: str, inv: dict, tolerance_pct: float):
     """Kontrola faktury G13 (trzy strefy) wg okresu faktury, nie miesiąca; stałe opłaty proporcjonalnie do dni.
     None, gdy okres obejmuje zmianę taryfy/okresu cennika albo nie da się go wyznaczyć."""
     year, month = int(ym[:4]), int(ym[5:7])
-    rng = _period_range(inv.get('billing_period_raw'))
     try:
-        if rng:
-            start, end = date(*rng[0]), date(*rng[1])
-        else:
-            start, end = date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
+        start, end = period_bounds(inv.get('billing_period_raw'), year, month)
         tariff = module.tariff_on(start)
         if tariff != module.tariff_on(end) or tariff not in THREE_ZONE_TARIFFS:
             logger.info('Faktura G13 %s: okres %s–%s nie jest w całości trzystrefowy — kontrola pominięta', ym, start, end)
