@@ -915,8 +915,9 @@ def latest_invoice_rates(real: Optional[dict] = None, _today=None) -> dict:
 
     # 2. Faktura nadpisuje warstwę 1 (dla pól, które faktycznie sparsowała)
     latest = _latest_real_invoice(real)
-    if latest is not None and not _catalog_newer_than_invoice(
-            module, today, _invoice_period_end(max(real), latest)):
+    # pusta warstwa katalogu (G13s nie ma widoku stawek) → faktura zostaje jedynym źródłem
+    if latest is not None and not (rates and _catalog_newer_than_invoice(
+            module, today, _invoice_period_end(max(real), latest))):
         three_zone = _three_zone_tariff(module, today) is not None
         latest = _with_month_fixed(max(real), latest)
         rates.update({k: latest[k] for k in _RATE_FIELDS
@@ -2108,6 +2109,9 @@ def api_tariff_config_get():
     if is_override:
         reason = (f'Faktura nie nadeszła (ostatnia: {max_inv or "brak"}, '
                   f'ogłoszona taryfa od: {cur_ef})')
+    elif max_inv and _catalog_newer_than_invoice(
+            module, today, _invoice_period_end(max_inv, real[max_inv])):
+        reason = f'Cennik katalogu nowszy niż ostatnia faktura ({max_inv})'
     elif cur_ef:
         reason = (f'Faktura pokrywa okres (ostatnia: {max_inv}, baseline: {cur_ef})'
                   if max_inv else f'Baseline (brak faktur, current: {cur_ef})')

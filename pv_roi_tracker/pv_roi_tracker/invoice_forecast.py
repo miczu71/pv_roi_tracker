@@ -18,17 +18,18 @@ logger = logging.getLogger(__name__)
 
 
 def _zone_kwh(record, zones: dict, kwh: float) -> Optional[dict]:
-    """`{strefa: kWh}` dla stref taryfy dnia, przeskalowane do `kwh`; bez podziału → None."""
+    """`{strefa: kWh}` dla stref taryfy dnia, przeskalowane do `kwh`; bez pełnego podziału → None.
+    Komplet stref jest wymagany: `scale_zones` pomija braki i przerzuciłby ich kWh na resztę."""
     if set(zones) == {'all'}:
         return {'all': kwh}
     if record is None:
         return None
     known = {z: k for z, k in (record.purchased_kwh_zones or {}).items() if z in zones}
-    split = scale_zones(known, kwh)
-    if split is None:
-        pair = {'peak': record.purchased_kwh_peak, 'offpeak': record.purchased_kwh_offpeak}
-        split = scale_zones({z: k for z, k in pair.items() if z in zones}, kwh)
-    return split
+    if set(known) != set(zones) or None in known.values():
+        known = {'peak': record.purchased_kwh_peak, 'offpeak': record.purchased_kwh_offpeak}
+        if set(known) != set(zones) or None in known.values():
+            return None
+    return scale_zones(known, kwh)
 
 
 def _distribution(module: TariffModule, day: date, tariff: str, kwh: float, record) -> Optional[float]:

@@ -221,7 +221,11 @@ def period_bounds(raw: Optional[str], year: int, month: int) -> tuple:
     """(pierwszy, ostatni) dzień okresu faktury; bez czytelnego okresu — cały miesiąc."""
     rng = _period_range(raw)
     if rng is not None:
-        return date(*rng[0]), date(*rng[1])
+        try:
+            return date(*rng[0]), date(*rng[1])
+        except ValueError:
+            logger.warning('Faktura %04d-%02d: nieistniejąca data w okresie %r — biorę cały miesiąc',
+                           year, month, raw)
     return date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
 
 

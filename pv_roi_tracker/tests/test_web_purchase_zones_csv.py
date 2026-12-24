@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from pv_roi_tracker import web
+from pv_roi_tracker.models import MonthlyRecord
 
 
 def _rec(zones=None, peak=None, offpeak=None):
@@ -78,3 +79,15 @@ def test_csv_header_has_three_zone_columns_and_no_old_columns(client):
     i = header.index('Zakup szczyt przedpol. kWh')
     assert header[i + 1] == 'Zakup szczyt popol. kWh'
     assert header[i + 2] == 'Zakup poza szczytem kWh'
+
+
+def test_csv_row_values_sit_under_their_headers(client, monkeypatch):
+    rec = MonthlyRecord(year=2026, month=1,
+                        purchased_kwh_zones={'morning_peak': 12.0, 'evening_peak': 7.0, 'other': 30.0})
+    monkeypatch.setitem(web._state, 'records', [rec])
+    lines = client.get('/api/export/csv').data.decode('utf-8-sig').splitlines()
+    header, row = lines[0].split(','), lines[1].split(',')
+    assert len(row) == len(header)
+    cols = dict(zip(header, row))
+    assert (cols['Zakup szczyt przedpol. kWh'], cols['Zakup szczyt popol. kWh'],
+            cols['Zakup poza szczytem kWh']) == ('12.0', '7.0', '30.0')

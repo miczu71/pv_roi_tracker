@@ -111,3 +111,10 @@ def test_period_on_uwzglednia_korekty(catalog):
     module = TariffModule(catalog, overrides=[{'from': '2026-02-01', 'to': None,
                                                'patch': {'quality_net': 0.5}}])
     assert module.period_on(date(2026, 2, 28))['quality_net'] == 0.5
+
+
+@pytest.mark.parametrize('record', [_rec(peak=100.0), _rec(offpeak=100.0),
+                                    _rec(zones={'peak': 100.0})])
+def test_brakujaca_strefa_to_none_a_nie_cale_kwh_w_drugiej(catalog, record):
+    out = forecast_amount(_ni(), record, _module(catalog))
+    assert out['distribution_proj'] is None and out['amount_due_proj'] is None

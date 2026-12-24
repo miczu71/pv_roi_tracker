@@ -1,5 +1,4 @@
 """Cennik z okresu nowszego niż faktura wygrywa z fakturą; dryf liczony na datę końca okresu faktury."""
-import datetime
 import json
 from datetime import date
 
@@ -139,14 +138,33 @@ def test_miesiac_bez_czesci_bez_zmian(use_module, store):
     assert web._build_tariff_drift(real)['fixed_net']['invoice'] == 13.96
 
 
-@pytest.mark.parametrize('today', [date(2026, 12, 20), date(2027, 1, 2)])
-def test_baner_dryfu_nie_zalezy_od_dzisiejszej_daty(use_module, monkeypatch, today):
-    use_module()
-    real = {'2026-12': _invoice(date(2026, 12, 31), raw='01.12.2026 - 31.12.2026')}
+def test_dryf_liczony_na_date_konca_okresu_faktury(use_module):
+    module = use_module()
+    inv = _invoice(date(2026, 12, 31), raw='01.12.2026 - 31.12.2026')
+    inv['peak_gross'] += 0.10
+    drift = web._build_tariff_drift({'2026-12': inv})
+    expected = module.legacy_rates(date(2026, 12, 31))['peak_gross']
+    assert drift['peak']['configured'] == pytest.approx(expected, abs=1e-4)
 
-    class FakeDate(date):
-        @classmethod
-        def today(cls):
-            return today
-    monkeypatch.setattr(datetime, 'date', FakeDate)   # web importuje `date` lokalnie w funkcji
-    assert web._build_tariff_drift(real) is None
+
+def test_nieistniejaca_data_okresu_to_caly_miesiac():
+    from pv_roi_tracker.invoice_store import period_bounds
+    assert period_bounds('01.11.2026 - 31.11.2026', 2026, 11) == (date(2026, 11, 1), date(2026, 11, 30))
+
+
+def test_g13s_po_nowym_cenniku_zostaja_stawki_faktury(monkeypatch):
+    class NoCatalogView:
+        def legacy_rates(self, day):
+            raise ValueError('G13s: brak widoku')
+
+        def period_start_on(self, day):
+            return date(2027, 1, 1)
+
+        def tariff_on(self, day):
+            return 'G13s'
+
+    monkeypatch.setattr(web, '_tariff_module', NoCatalogView)
+    monkeypatch.setattr(web, '_three_zone_tariff', lambda module, day: None)
+    monkeypatch.setattr(web, '_override_layer_rates', lambda module, real, day: {})
+    real = {'2026-12': {'peak_gross': 1.5, 'billing_period_raw': '01.12.2026 - 31.12.2026'}}
+    assert web.latest_invoice_rates(real, _today=date(2027, 1, 5))['peak_gross'] == 1.5

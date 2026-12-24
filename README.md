@@ -153,7 +153,7 @@ All sensors appear under one device **PV ROI Tracker** in HA Settings → Device
 | `pv_roi_tracker_deposit_expiring_30d` | PV Deposit Expiring 30d | PLN | deposit value hitting 12-month expiry next month |
 | `pv_roi_tracker_deposit_next_invoice_use` | PV Deposit Next Invoice Use | PLN | forecast of the deposit the next invoice will use |
 | `pv_roi_tracker_deposit_after_next_invoice` | PV Deposit After Next Invoice | PLN | forecast balance left after that invoice |
-| `pv_roi_tracker_next_invoice_amount` | PV Next Invoice Amount | PLN | estimated gross amount due on the next invoice |
+| `pv_roi_tracker_pv_next_invoice_amount` | PV Next Invoice Amount | PLN | estimated gross amount due on the next invoice |
 | `pv_roi_tracker_deposit_month_accrual_est` | PV Deposit Month Accrual Est | PLN | estimated accrual of the current month |
 | `pv_roi_tracker_battery_expansion_savings` | PV Battery Expansion Avg Savings | PLN | simulated avg monthly savings of a second storage module (12-mo window) |
 | `pv_roi_tracker_battery_expansion_payback` | PV Battery Expansion Payback | years | simple payback of the second module at configured price |
