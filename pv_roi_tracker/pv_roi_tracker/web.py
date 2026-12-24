@@ -854,12 +854,55 @@ _RATE_FIELDS = [
 ]
 
 
+def _invoice_period_end(key: str, invoice: dict):
+    """Ostatni dzień okresu faktury; bez czytelnego okresu — koniec miesiąca z klucza 'YYYY-MM'."""
+    import calendar
+    from datetime import date as _date
+    from .invoice_store import _period_range
+    rng = _period_range(invoice.get('billing_period_raw'))
+    if rng is not None:
+        return _date(*rng[1])
+    year, month = int(key[:4]), int(key[5:7])
+    return _date(year, month, calendar.monthrange(year, month)[1])
+
+
+def _catalog_newer_than_invoice(module, today, invoice_end) -> bool:
+    """Czy cennik obowiązujący w dniu `today` zaczął się po okresie faktury. Dzień poza katalogiem → False."""
+    try:
+        return module.period_start_on(today) > invoice_end
+    except LookupError:
+        return False
+
+
+def _with_month_fixed(key: str, invoice: dict) -> dict:
+    """Kopia rekordu miesiąca z opłatami stałymi zsumowanymi z częściami ('YYYY-MM~cz~…').
+    Pole, którego nie podaje żaden rekord, zostaje None; bez części rekord bez zmian."""
+    if _invoice_path is None:
+        return invoice
+    try:
+        from . import invoice_store as _is
+        stored = _is.load_real(_invoice_path)
+        parts = [stored[k] for k in _is.part_keys(stored, key)]
+    except Exception:
+        log.warning('Nie można odczytać części faktury %s — opłaty stałe z rekordu głównego',
+                    key, exc_info=True)
+        return invoice
+    if not parts:
+        return invoice
+    out = dict(invoice)
+    for field in _FIXED_RATE_FIELDS:
+        values = [r[field] for r in [invoice, *parts] if r.get(field) is not None]
+        out[field] = round(sum(values), 2) if values else None
+    return out
+
+
 def latest_invoice_rates(real: Optional[dict] = None, _today=None) -> dict:
     """Canonical rate provider — jedno źródło prawdy dla stawek taryfy.
 
     Priorytet (rosnący, każdy poziom nadpisuje poprzedni):
       1. Stawki modułu taryf (katalog + ręczne korekty, `legacy_rates`)
-      2. Najnowsza faktura rozliczeniowa — automatycznie nadpisuje warstwę 1
+      2. Najnowsza faktura rozliczeniowa — nadpisuje warstwę 1, chyba że cennik obowiązujący dziś
+         zaczął się po końcu okresu faktury (wtedy wygrywa nowszy cennik)
       3. Pola ręcznej korekty z `tariff_overrides.json` — gdy jej miesiąc `from` jest nowszy
          niż faktura (wypełnia lukę styczeń→luty przy zmianie roku taryfowego); wygasa, gdy
          faktura za dany okres dotrze.
@@ -882,8 +925,10 @@ def latest_invoice_rates(real: Optional[dict] = None, _today=None) -> dict:
 
     # 2. Faktura nadpisuje warstwę 1 (dla pól, które faktycznie sparsowała)
     latest = _latest_real_invoice(real)
-    if latest is not None:
+    if latest is not None and not _catalog_newer_than_invoice(
+            module, today, _invoice_period_end(max(real), latest)):
         three_zone = _three_zone_tariff(module, today) is not None
+        latest = _with_month_fixed(max(real), latest)
         rates.update({k: latest[k] for k in _RATE_FIELDS
                       if latest.get(k) is not None and (three_zone or k not in _G13_RATE_FIELDS)})
 
@@ -895,26 +940,26 @@ def latest_invoice_rates(real: Optional[dict] = None, _today=None) -> dict:
     return rates
 
 
-def _build_tariff_drift(real: dict, _today=None):
+def _build_tariff_drift(real: dict):
     """`real` is an already stub-filtered billing invoices dict.
-    Porównuje najnowszą fakturę do stawek modułu taryf.
+    Porównuje najnowszą fakturę do stawek modułu taryf z ostatniego dnia jej okresu.
     Zwraca None gdy brak dryftu lub brak faktury."""
     try:
         latest = _latest_real_invoice(real)
         if latest is None:
             return None
-        from datetime import date as _date
-        today = _today or _date.today()
+        day = _invoice_period_end(max(real), latest)
+        latest = _with_month_fixed(max(real), latest)
         module = _tariff_module()
         try:
-            baseline_rates = module.legacy_rates(today)
+            baseline_rates = module.legacy_rates(day)
         except (LookupError, ValueError):
             baseline_rates = {}
         baseline_peak = baseline_rates.get('peak_gross', 1.23)
         baseline_offpeak = baseline_rates.get('offpeak_gross', 0.63)
         baseline_fixed = baseline_rates.get('fixed_total_net', 39.47)
         drift = {}
-        zone_baseline = _g13_catalog_rates(module, today)
+        zone_baseline = _g13_catalog_rates(module, day)
         for z in G13_ZONES:
             zv = latest.get(f'{z}_gross')
             zb = zone_baseline.get(f'{z}_gross')

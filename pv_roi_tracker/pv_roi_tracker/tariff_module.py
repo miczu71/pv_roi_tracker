@@ -106,6 +106,11 @@ class TariffModule:
         self._info_cache[day] = info
         return info
 
+    def period_start_on(self, day: date) -> date:
+        """Początek okresu katalogu obowiązującego w dniu (po końcu katalogu — ostatniego okresu);
+        `LookupError` przed początkiem katalogu."""
+        return date.fromisoformat(self._period_info(day)[1])
+
     def _catalog_for(self, day: date) -> dict:
         """Katalog ze strefami obowiązującymi w dniu (`zones_history`; brak historii = `zones`)."""
         hist = [h for h in self.catalog.get('zones_history', []) if h['valid_from'] <= day.isoformat()]

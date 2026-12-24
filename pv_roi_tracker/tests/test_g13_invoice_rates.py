@@ -70,7 +70,7 @@ def test_g12w_bez_regresji(use_module):
 def test_dryf_g13_rozjazd_ponad_prog(use_module):
     use_module(G13_PERIODS)
     real = {'2026-11': _g13_invoice(morning_gross=1.0048)}   # +0.10 vs katalog
-    drift = web._build_tariff_drift(real, _today=G13_DAY)
+    drift = web._build_tariff_drift(real)
     assert drift is not None
     assert drift['morning']['invoice'] == 1.0048
     assert drift['morning']['configured'] == pytest.approx(0.9048, abs=1e-4)
@@ -79,7 +79,7 @@ def test_dryf_g13_rozjazd_ponad_prog(use_module):
 
 def test_dryf_g13_zgodny_z_katalogiem_brak_wpisu(use_module):
     use_module(G13_PERIODS)
-    assert web._build_tariff_drift({'2026-11': _g13_invoice()}, _today=G13_DAY) is None
+    assert web._build_tariff_drift({'2026-11': _g13_invoice()}) is None
 
 
 def test_publisher_trzy_czujniki_stref():
@@ -101,20 +101,20 @@ INV_ZONES = {'morning_peak': 1.01, 'evening_peak': 1.61, 'other': 0.71}   # != k
 def test_dryf_g12w_bez_regresji_i_bez_stref(use_module):
     use_module(G12W_PERIODS)
     real = {'2026-10': {'tariff': 'G12w', 'peak_gross': 1.60, 'offpeak_gross': 0.63}}
-    drift = web._build_tariff_drift(real, _today=date(2026, 10, 20))
+    drift = web._build_tariff_drift(real)
     assert drift['peak']['invoice'] == 1.60
     assert not any(z in drift for z in ZONES)
 
 
 def test_dryf_g13_prog_graniczny(use_module):
     use_module(G13_PERIODS)
-    assert web._build_tariff_drift({'2026-11': _g13_invoice(morning_gross=0.9048 + 0.019)}, _today=G13_DAY) is None
-    assert 'morning' in web._build_tariff_drift({'2026-11': _g13_invoice(morning_gross=0.9048 + 0.03)}, _today=G13_DAY)
+    assert web._build_tariff_drift({'2026-11': _g13_invoice(morning_gross=0.9048 + 0.019)}) is None
+    assert 'morning' in web._build_tariff_drift({'2026-11': _g13_invoice(morning_gross=0.9048 + 0.03)})
 
 
 def test_faktura_g13_w_dniu_g12w_bez_dryfu_stref(use_module):
     use_module(G12W_PERIODS)
-    assert web._build_tariff_drift({'2026-11': _g13_invoice(morning_gross=2.0)}, _today=date(2026, 10, 20)) is None
+    assert web._build_tariff_drift({'2026-11': _g13_invoice(morning_gross=2.0)}) is None
 
 
 def test_pompa_ciepla_miesiac_mieszany_stawki_z_faktury():

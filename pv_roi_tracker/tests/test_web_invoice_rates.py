@@ -140,7 +140,9 @@ def test_latest_invoice_rates_priority(tmp_path):
                        fixed_mocowa_net=None, fixed_abonament_net=None,
                        fixed_stalysieciowy_net=None)
     invoice_store.upsert(replace(base, peak_gross=1.2999, offpeak_gross=0.6306), path=inv_p)
-    assert web.latest_invoice_rates(_today=today).get('peak_gross') == pytest.approx(1.2999, abs=1e-4)
+    assert web.latest_invoice_rates(_today=date(2026, 12, 31)).get('peak_gross') == pytest.approx(1.2999, abs=1e-4)
+    # Po wejściu cennika 2027 faktura z 2026 nie przykrywa nowszego katalogu
+    assert web.latest_invoice_rates(_today=today).get('peak_gross') == pytest.approx(1.2230, abs=1e-4)
 
     # Korekta od 2027-01 (peak 1.31) wygrywa, gdy brak faktury za 2027-01
     module = web._tariff_module()
