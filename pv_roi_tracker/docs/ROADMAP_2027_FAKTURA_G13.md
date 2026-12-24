@@ -44,9 +44,16 @@ Reguła: **cennik z okresu nowszego niż faktura wygrywa z fakturą.**
 - **Kryterium (backtest przed końcem E2):** dla ostatnich ≥6 pełnych faktur, z rzeczywistymi kWh i `deposit_used`, mediana błędu kwoty ≤ 5%. Dane: `secret-run ha -- ha-addon pv_roi_tracker GET api/data`. Niespełnione → staję i pokazuję rozjazdy.
 
 ## E3: G13 do końca, potem wydanie 1.0.0 (cel ok. 40 min, `haiku-worker`)
+- **Status: ZROBIONE 2026-12-24** (commit `3381326`; verifier APPROVE).
 - Wykres „Produkcja i zakup z sieci” (`app.js:renderProdChart`): trzy serie zakupu przez istniejące `_purchaseCols(r)`; tytuł w `index.html`.
 - CSV (`web.py:export_csv`): kolumny „Zakup szczyt / poza” **zastąpione** trzema strefami, z tym samym podziałem co `_purchaseCols` (mały helper w Pythonie z testem).
 - Magazyn +5 kWh: `battery_sim.simulate_s1` dostaje `zone_fn` (z `main.py:_periods_fns`, wzorzec `hp_grid_evening` w `heatpump.py`) i nowe pole `disch_evening_kwh` jako podzbiór `disch_peak_kwh`; kwoty bez zmian. Tabela w `app.js`: szczyt przedpoł. / popoł. / poza.
+
+## Zamknięcie (2026-12-24)
+- **Wydane 1.0.0** (porządki `3731826`, poprawki z review `d0e1cea`, wersja `e4427e9`); pytest 1813 passed, 23 skipped.
+- Na żywo: 1.0.0 uruchomione, `tariff_drift` puste, `sensor.pv_roi_tracker_pv_next_invoice_amount` = 663.1, karta i wykres w przeglądarce (desktop i 390 px, konsola bez błędów), CSV z trzema strefami, `disch_evening_kwh` > 0 w 2026-11/12.
+- Niesprawdzone na żywo: porównanie kwot w tabeli magazynu sprzed i po zmianie (brak zrzutu „przed”; pilnują tego testy).
+- Otwarte (nie blokują): opłata handlowa w prognozie pokrywana depozytem i skalowana na kWh (dziś 0); `web._derive_tariff_changes` czyta tylko rekord główny; w G11/G12w cały szczyt trafia do serii „szczyt przedpoł.”.
 
 ## Weryfikacja
 - Pełny pytest raz na koniec każdego wydania.
