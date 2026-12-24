@@ -144,6 +144,7 @@ def _new_s1_row(ym: str) -> dict:
     row.update({
         'disch_peak_kwh': 0.0,
         'disch_offpeak_kwh': 0.0,
+        'disch_evening_kwh': 0.0,    # PODZBIÓR disch_peak_kwh: szczyt popołudniowy G13 (evening_peak)
         'arb_charged_kwh': 0.0,      # arbitraż: dokupione z sieci w dolinie
         'arb_discharged_kwh': 0.0,   # arbitraż: oddane w szczycie
         'arb_savings_pln': 0.0,
@@ -161,6 +162,7 @@ def simulate_s1(
     price_fn=None,
     is_peak_fn=None,
     hour_price_fn=None,
+    zone_fn=None,
 ) -> list[dict]:
     """
     Scenariusz S1 (G12w + net-billing): wirtualny moduł ładowany nadwyżką PV
@@ -175,6 +177,8 @@ def simulate_s1(
     is_peak_fn:  opcjonalnie datetime -> bool (strefa szczytu bez price_fn); None = G12w
     hour_price_fn: opcjonalnie datetime -> cena brutto | None (np. `TariffModule.price_at`, G13 ma
                  3 stawki); gdy zwraca cenę, zastępuje parę (peak, offpeak) z zone_prices dla tej godziny
+    zone_fn:     opcjonalnie datetime -> nazwa strefy | None (`tariff_zones.zone_fn`); służy tylko do
+                 rozbicia rozładowania w szczycie na `disch_evening_kwh` (nie zmienia kwot)
 
     Zwraca listę miesięcznych wierszy (posortowaną po ym).
     """
@@ -239,6 +243,9 @@ def simulate_s1(
             px = peak_px if peak else offpeak_px
             row['discharged_kwh'] += deliver
             row['disch_peak_kwh' if peak else 'disch_offpeak_kwh'] += deliver
+            if peak and zone_fn is not None and \
+                    zone_fn(datetime(day.year, day.month, day.day, hour)) == 'evening_peak':
+                row['disch_evening_kwh'] += deliver
             row['avoided_buy_pln'] += deliver * px
         if need > 0 and soc_grid > 0 and peak:
             deliver = min(need, soc_grid * eff_leg)
@@ -471,12 +478,13 @@ def simulate_all(
     today: Optional[date] = None,
     is_peak_fn=None,
     hour_price_fn=None,
+    zone_fn=None,
 ) -> dict:
     """Pełny payload zakładki: S1 (+podsumowanie), S2, S3, echo konfiguracji."""
     hours = {k: v for k, v in hours.items() if k[:7] >= cfg.start_month}
     keys = sorted(hours)
     s1 = simulate_s1(hours, cfg, zone_prices, rcem_by_ym, keys=keys, is_peak_fn=is_peak_fn,
-                     hour_price_fn=hour_price_fn)
+                     hour_price_fn=hour_price_fn, zone_fn=zone_fn)
     s2 = simulate_s2(hours, cfg, rce_hourly or {}, keys=keys)
     s3 = sell_threshold_analysis(rce_hourly or {}, cfg, rcem_by_ym)
     summary = summarize(s1, cfg, today=today)

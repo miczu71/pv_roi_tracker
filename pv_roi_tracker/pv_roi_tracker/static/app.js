@@ -317,14 +317,18 @@ function renderAutarkiaChart(records) {
   });
 }
 
-/* -- Production + grid purchase per tariff chart -- */
+/* -- Production + grid purchase per tariff chart --
+   Zakup w 3 strefach taryfy (_purchaseCols: [szczyt przedpoł., szczyt popoł., poza szczytem]);
+   brak wartości (null) rysowany jako 0. */
 function renderProdChart(records) {
   const recent = records.slice(-36);
   const labels  = recent.map(r => r.month_label);
   const sc      = recent.map(r => r.self_consumed_kwh       || 0);
   const exp     = recent.map(r => r.exported_kwh            || 0);
-  const buyPeak = recent.map(r => r.purchased_kwh_peak      || 0);
-  const buyOff  = recent.map(r => r.purchased_kwh_offpeak   || 0);
+  const buyZ    = recent.map(r => _purchaseCols(r).cols.map(v => v || 0));
+  const buyMorn = buyZ.map(c => c[0]);
+  const buyEve  = buyZ.map(c => c[1]);
+  const buyOff  = buyZ.map(c => c[2]);
   const ctx = document.getElementById('prodChart').getContext('2d');
   if (_prodChart) _prodChart.destroy();
   _prodChart = new Chart(ctx, {
@@ -334,8 +338,9 @@ function renderProdChart(records) {
       datasets: [
         { label: 'Autokonsumpcja',      data: sc,      backgroundColor: 'rgba(37,99,235,0.80)',  borderColor: '#2563eb', borderWidth: 1, stack: 'prod' },
         { label: 'Eksport',             data: exp,     backgroundColor: 'rgba(22,163,74,0.80)',  borderColor: '#16a34a', borderWidth: 1, stack: 'prod' },
-        { label: 'Zakup poza szczytem', data: buyOff,  backgroundColor: 'rgba(139,92,246,0.75)', borderColor: '#7c3aed', borderWidth: 1, stack: 'buy' },
-        { label: 'Zakup w szczycie',    data: buyPeak, backgroundColor: 'rgba(234,88,12,0.80)',  borderColor: '#c2410c', borderWidth: 1, stack: 'buy' },
+        { label: 'Zakup poza szczytem',     data: buyOff,  backgroundColor: 'rgba(139,92,246,0.75)', borderColor: '#7c3aed', borderWidth: 1, stack: 'buy' },
+        { label: 'Zakup szczyt przedpoł.',  data: buyMorn, backgroundColor: 'rgba(234,88,12,0.80)',  borderColor: '#c2410c', borderWidth: 1, stack: 'buy' },
+        { label: 'Zakup szczyt popoł.',     data: buyEve,  backgroundColor: 'rgba(220,38,38,0.80)',  borderColor: '#b91c1c', borderWidth: 1, stack: 'buy' },
       ],
     },
     options: {
@@ -2368,7 +2373,7 @@ function renderBatteryTab(bs) {
 
   const allRows = bs.s1_months || [];
   let html = '<thead><tr><th>Miesiąc</th><th>Ładowanie kWh</th><th>Rozład. kWh</th>' +
-    '<th>Szczyt kWh</th><th>Dolina kWh</th><th>Uniknięty zakup zł</th><th>Utracone RCEm zł</th>' +
+    '<th>Szczyt przedpoł. kWh</th><th>Szczyt popoł. kWh</th><th>Poza szczytem kWh</th><th>Uniknięty zakup zł</th><th>Utracone RCEm zł</th>' +
     '<th>Arbitraż zł</th><th>Oszczędność zł</th><th>S2 dyn. zł</th><th>Pokrycie h</th></tr></thead><tbody>';
   for (let i = allRows.length - 1; i >= 0; i--) {
     const r = allRows[i];
@@ -2376,7 +2381,8 @@ function renderBatteryTab(bs) {
       + (r.rcem_estimated ? ' <span class="proj-hint" title="RCEm szacowane (średnia znanych miesięcy)">≈</span>' : '') + '</td>' +
       '<td>' + fmt(r.charged_kwh + (r.arb_charged_kwh || 0), 1) + '</td>' +
       '<td>' + fmt(r.discharged_kwh + (r.arb_discharged_kwh || 0), 1) + '</td>' +
-      '<td>' + fmt(r.disch_peak_kwh, 1) + '</td>' +
+      '<td>' + fmt(r.disch_peak_kwh - (r.disch_evening_kwh || 0), 1) + '</td>' +
+      '<td>' + fmt(r.disch_evening_kwh || 0, 1) + '</td>' +
       '<td>' + fmt(r.disch_offpeak_kwh, 1) + '</td>' +
       '<td>' + fmt(r.avoided_buy_pln, 2) + '</td>' +
       '<td>' + fmt(r.foregone_rcem_pln, 2) + '</td>' +

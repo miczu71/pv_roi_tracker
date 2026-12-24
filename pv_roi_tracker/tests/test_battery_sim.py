@@ -271,3 +271,53 @@ def test_simulate_all_przekazuje_is_peak_fn():
     base = simulate_all(hours, CFG, ZONE, RCEM)
     alt = simulate_all(hours, CFG, ZONE, RCEM, is_peak_fn=lambda dt: False)
     assert base['s1_months'][0]['disch_peak_kwh'] != alt['s1_months'][0]['disch_peak_kwh']
+
+
+def test_s1_evening_zone_is_subset_of_peak_discharge():
+    # szczyt przedpoł. (7) i popoł. (17) — obie godziny szczytu; tylko 17 to evening_peak
+    def pk(dt):
+        return dt.hour in (7, 17)
+
+    def zf(dt):
+        return {7: 'morning_peak', 17: 'evening_peak'}.get(dt.hour)
+
+    hours = {
+        _h(MON, 2): (2.0, 0.0),
+        _h(MON, 7): (0.0, 0.5),
+        _h(MON, 17): (0.0, 0.5),
+    }
+    base = simulate_s1(hours, CFG, ZONE, RCEM, is_peak_fn=pk)[0]
+    zoned = simulate_s1(hours, CFG, ZONE, RCEM, is_peak_fn=pk, zone_fn=zf)[0]
+    assert zoned['disch_evening_kwh'] == pytest.approx(0.5)
+    assert zoned['disch_peak_kwh'] == pytest.approx(1.0)
+    assert base['disch_evening_kwh'] == 0.0
+    # zone_fn zmienia wyłącznie pole disch_evening_kwh
+    for k in base:
+        if k != 'disch_evening_kwh':
+            assert zoned[k] == base[k], k
+
+
+def test_s1_zone_fn_without_evening_peak_gives_zero():
+    hours = {
+        _h(MON, 2): (2.0, 0.0),
+        _h(MON, 7): (0.0, 0.5),
+    }
+    row = simulate_s1(hours, CFG, ZONE, RCEM,
+                      is_peak_fn=lambda dt: dt.hour == 7,
+                      zone_fn=lambda dt: 'morning_peak')[0]
+    assert row['disch_evening_kwh'] == 0.0
+    assert row['disch_peak_kwh'] == pytest.approx(0.5)
+
+
+def test_simulate_all_passes_zone_fn_through():
+    hours = {
+        _h(MON, 2): (2.0, 0.0),
+        _h(MON, 17): (0.0, 0.5),
+    }
+    payload = simulate_all(
+        hours, CFG, ZONE, RCEM, today=date(2026, 7, 1),
+        is_peak_fn=lambda dt: dt.hour == 17,
+        zone_fn=lambda dt: 'evening_peak' if dt.hour == 17 else None,
+    )
+    row = payload['s1_months'][0]
+    assert row['disch_evening_kwh'] == pytest.approx(0.5)

@@ -2018,6 +2018,26 @@ def historic_apply_sc_reprice():
         return jsonify({'ok': False, 'error': str(exc)}), 500
 
 
+_G13_CSV_ZONE_KEYS = ('morning_peak', 'evening_peak', 'other')
+
+
+def _purchase_zone_cols(record) -> list:
+    """Zakup z sieci w 3 kolumnach CSV [szczyt przedpoł., szczyt popoł., poza szczytem].
+
+    Ten sam podział co `_purchaseCols` w static/app.js: gdy `purchased_kwh_zones` ma
+    którykolwiek klucz G13 z wartością nie-None → [peak+morning_peak, evening_peak,
+    offpeak+other] (brakujące = 0, wynik zaokrąglony do 3 miejsc). Inaczej
+    [purchased_kwh_peak, None, purchased_kwh_offpeak]; None to pusta komórka, nie 0.
+    """
+    zones = record.purchased_kwh_zones
+    if zones and any(zones.get(k) is not None for k in _G13_CSV_ZONE_KEYS):
+        def v(k):
+            return zones.get(k) or 0
+        cols = [v('peak') + v('morning_peak'), v('evening_peak'), v('offpeak') + v('other')]
+        return [round(x, 3) for x in cols]
+    return [record.purchased_kwh_peak, None, record.purchased_kwh_offpeak]
+
+
 @app.route('/api/export/csv')
 def export_csv():
     with _lock:
@@ -2034,7 +2054,7 @@ def export_csv():
     w.writerow([
         'Rok', 'Miesiac',
         'Wyprodukowane kWh', 'Sprzedane kWh', 'Autokons. kWh', 'Zuzycie kWh',
-        'Zakup lacznie kWh', 'Zakup szczyt kWh', 'Zakup poza szczytem kWh',
+        'Zakup lacznie kWh', 'Zakup szczyt przedpol. kWh', 'Zakup szczyt popol. kWh', 'Zakup poza szczytem kWh',
         'Cena zakupu PLN/kWh', 'RCEm PLN/kWh',
         'Oszcz. autokons. PLN', 'Przychod sprzedazy PLN', 'Oszczednosci lacznie PLN',
         'Autarkia %', 'Koszt netto sieci PLN', 'Status RCEm',
@@ -2052,7 +2072,7 @@ def export_csv():
         w.writerow([
             r.year, r.month,
             r.produced_kwh, r.exported_kwh, r.self_consumed_kwh, r.consumed_kwh,
-            r.purchased_kwh, r.purchased_kwh_peak, r.purchased_kwh_offpeak,
+            r.purchased_kwh, *_purchase_zone_cols(r),
             r.buy_price_pln_kwh, r.feedin_price_pln_kwh,
             r.self_consumed_savings_pln, r.feedin_revenue_pln, savings,
             suff, net_grid, r.rcem_status,

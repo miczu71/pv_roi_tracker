@@ -1342,9 +1342,10 @@ def main() -> None:
                     rcem_scraper._load_history(RCEM_HISTORY_PATH).items()}
             rce_prices = _rceh._load_cache(RCE_HOURLY_CACHE_PATH).get('prices', {})
 
+            peak_fn, zone_fn = _periods_fns()
             payload = battery_sim.simulate_all(
                 hours, cfg, zone_prices, rcem, rce_hourly=rce_prices,
-                is_peak_fn=_periods_peak_fn(), hour_price_fn=_hour_price_fn_for())
+                is_peak_fn=peak_fn, zone_fn=zone_fn, hour_price_fn=_hour_price_fn_for())
             _web.update_battery_sim(payload)
             _battery_state['summary'] = payload.get('summary')
             _record_job('battery_sim', True)
