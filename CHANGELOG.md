@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.0.0] — 2026-12-24
+
+### Dodane
+- Prognoza kwoty do zapłaty następnej faktury: karta „Następna faktura” (energia, dystrybucja, opłaty stałe,
+  minus depozyt; oznaczona jako szacunek) i nowa encja `sensor.pv_roi_tracker_pv_next_invoice_amount`
+  („PV Next Invoice Amount”, PLN). Na 13 fakturach 10.2025–10.2026 mediana błędu 0,64%.
+- Magazyn +5 kWh: rozładowanie w tabeli w trzech strefach (szczyt przedpoł., popoł., poza szczytem).
+
+### Zmienione
+- Cennik z okresu nowszego niż ostatnia faktura wygrywa z fakturą (po 1.01 encje stawek przechodzą na 2027 bez
+  czekania na pierwszą fakturę); baner rozjazdu porównuje fakturę z cennikiem z jej okresu.
+- Wykres zakupu z sieci i eksport CSV mają trzy strefy. **CSV:** kolumnę „Zakup szczyt kWh” zastępują
+  „Zakup szczyt przedpol. kWh” i „Zakup szczyt popol. kWh”.
+
+### Naprawione
+- Miesiąc rozliczony kilkoma fakturami: opłaty stałe są sumowane z części.
+- Fałszywy baner rozjazdu opłat stałych za listopad 2026.
+
 ## [0.66.0] — 2026-12-24
 
 ### Dodane
