@@ -30,6 +30,11 @@ Reguła: **cennik z okresu nowszego niż faktura wygrywa z fakturą.**
 - Rollback całego wydania: instalacja 0.66.0 / revert commitów.
 
 ## E2: prognoza kwoty do zapłaty (cel ok. 60 min, `sonnet-worker`, ryzyko: pieniądze)
+- **Status: ZROBIONE 2026-12-24** (commit `0f6b895`; pełny pytest 1796 passed, 23 skipped; verifier APPROVE).
+  Backtest 13 faktur 2025-10…2026-10: mediana błędu 0,64% (kryterium ≤5%); jedyny duży rozjazd 2026-01 (26%, zmiana cen).
+  Do raportu wydania (nieblokujące): opłata handlowa (dziś 0) i G13s nie są modelowane w fixed; styczeń 2027 liczy
+  energię ceną z faktury 2026 (ceny energii 2027 bez zmian); na karcie kwota depozytu pojawia się dwa razy.
+  Do sprawdzenia na żywo: karta desktop/390 px, `entity_id` sensora (założone `sensor.pv_roi_tracker_next_invoice_amount`).
 - Nowy czysty moduł `invoice_forecast.py`: `amount_due = energy_cost_proj − used + dystrybucja_zmienna + opłaty_stałe`.
   - `energy_cost_proj`, `used`, kWh i miesiąc z `deposit.next_invoice` (`deposit.py:_next_invoice`; logika depozytu bez zmian, dokłada tylko `kwh` do wyniku).
   - Dystrybucja i opłaty stałe z `tariff_module` (`tc.rates_per_kwh`, `fixed()`, `vat`) na okres prognozowanego miesiąca, więc od stycznia stawki 2027.
