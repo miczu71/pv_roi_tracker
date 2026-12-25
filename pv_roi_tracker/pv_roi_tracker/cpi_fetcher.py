@@ -2,7 +2,8 @@
 Monthly Polish CPI from GUS stat.gov.pl — "Poprzedni miesiąc = 100" chain index.
 
 Source: Miesięczne wskaźniki cen towarów i usług konsumpcyjnych od 1982 roku
-        https://stat.gov.pl/.../miesieczne_wskazniki_cen_towarow_i_uslug_konsumpcyjnych_od_1982_roku__1.csv
+        Adres pliku CSV (końcówka __N zmienia się) czytany ze strony publikacji;
+        gdy się nie uda — ostatni znany adres.
 
 Encoding: cp1250, semicolon delimiter, comma decimal separator.
 GUS publishes the previous month's CPI around the 15th of the following month.
@@ -10,26 +11,40 @@ GUS publishes the previous month's CPI around the 15th of the following month.
 Public API:
     bootstrap()       — load cache on startup; trigger background refresh if stale
     refresh()         — scheduled monthly fetch
-    get_deflator()    — CPI[to_ym] / CPI[from_ym]; flat fallback for unknown months
+    get_deflator()    — CPI[to_ym] / CPI[from_ym]; flat fallback for unknown months.
+                        Dzielenie przez wynik przelicza kwotę z to_ym na złote z from_ym
+    estimated_from()  — pierwszy brakujący miesiąc, gdy dane GUS są przestarzałe
     coverage_desc()   — human-readable coverage string for dashboard/logs
 """
 from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 from datetime import datetime, timezone
+from html import unescape
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urljoin, urlsplit
 
 logger = logging.getLogger(__name__)
 
+_CPI_PAGE_URL = (
+    "https://stat.gov.pl/obszary-tematyczne/ceny-handel/wskazniki-cen/"
+    "wskazniki-cen-towarow-i-uslug-konsumpcyjnych-pot-inflacja-/"
+    "miesieczne-wskazniki-cen-towarow-i-uslug-konsumpcyjnych-od-1982-roku/"
+)
+# Ostatni znany adres pliku — zapas, gdy strona lub link zawiedzie.
 _CPI_CSV_URL = (
     "https://stat.gov.pl/download/gfx/portalinformacyjny/pl/defaultstronaopisowa"
-    "/4741/1/1/miesieczne_wskazniki_cen_towarow_i_uslug_konsumpcyjnych_od_1982_roku__1.csv"
+    "/4741/1/1/miesieczne_wskazniki_cen_towarow_i_uslug_konsumpcyjnych_od_1982_roku__3.csv"
 )
+_CSV_NAME = "miesieczne_wskazniki_cen_towarow_i_uslug_konsumpcyjnych_od_1982_roku"
 _CACHE_PATH = Path("/data/cpi_history.json")
+_CACHE_SCHEMA = 2
 _STALE_DAYS = 35
+_MAX_LAG_MONTHS = 3   # GUS publikuje z ~miesięcznym opóźnieniem; więcej = dane stoją
 
 _lock = threading.Lock()
 _index: dict[str, float] = {}   # {"YYYY-MM": float} — continuous chain index
@@ -51,13 +66,44 @@ def _next_ym(year: int, month: int) -> tuple[int, int]:
 
 # ── Fetch & parse ──────────────────────────────────────────────────────────────
 
+def _download(url: str) -> bytes:
+    from urllib.request import Request, urlopen
+    req = Request(url, headers={"User-Agent": "pv_roi_tracker/0.9"})
+    with urlopen(req, timeout=30) as resp:
+        return resp.read()
+
+
+def _find_csv_url(html: str) -> Optional[str]:
+    """Adres CSV z linków na stronie GUS; zawsze na https://stat.gov.pl."""
+    for href in re.findall(r"""href\s*=\s*["']([^"']+)["']""", html):
+        parts = urlsplit(urljoin("https://stat.gov.pl/", unescape(href.strip())))
+        if (parts.netloc == "stat.gov.pl" and parts.path.startswith("/download/")
+                and _CSV_NAME in parts.path and parts.path.endswith(".csv")):
+            return f"https://stat.gov.pl{parts.path}"
+    return None
+
+
 def _fetch_mom() -> dict[str, float]:
     """Download GUS CSV and return MoM values {"YYYY-MM": float (previous month = 100)}."""
-    from urllib.request import Request, urlopen
-    req = Request(_CPI_CSV_URL, headers={"User-Agent": "pv_roi_tracker/0.9"})
-    with urlopen(req, timeout=30) as resp:
-        raw = resp.read()
-    text = raw.decode("cp1250", errors="replace")
+    link = None
+    try:
+        link = _find_csv_url(_download(_CPI_PAGE_URL).decode("utf-8", errors="replace"))
+        if link is None:
+            logger.warning("CPI: no CSV link on GUS page — using last known URL")
+    except Exception as exc:
+        logger.warning("CPI: GUS page unavailable (%s) — using last known URL", exc)
+    if link and link != _CPI_CSV_URL:
+        try:
+            mom = _parse_mom(_download(link).decode("cp1250", errors="replace"))
+            if mom:
+                return mom
+            logger.warning("CPI: no MoM rows in %s — using last known URL", link)
+        except Exception as exc:
+            logger.warning("CPI: cannot read %s (%s) — using last known URL", link, exc)
+    return _parse_mom(_download(_CPI_CSV_URL).decode("cp1250", errors="replace"))
+
+
+def _parse_mom(text: str) -> dict[str, float]:
     mom: dict[str, float] = {}
     for line in text.splitlines():
         parts = line.split(";")
@@ -128,6 +174,7 @@ def _load_cache() -> Optional[dict]:
 def _save_cache(index: dict[str, float]) -> None:
     try:
         payload = {
+            "schema": _CACHE_SCHEMA,
             "fetched_at": datetime.now(timezone.utc).isoformat(),
             "source": "GUS stat.gov.pl (Poprzedni miesiąc = 100)",
             "index": index,
@@ -146,6 +193,10 @@ def _apply_index(new_index: dict[str, float]) -> None:
     if new_index:
         mn, mx = min(new_index), max(new_index)
         logger.info("CPI index updated: %s..%s (%d entries)", mn, mx, len(new_index))
+        now = datetime.now()
+        est = estimated_from((now.year, now.month))
+        if est:
+            logger.warning("CPI data ends at %s — estimating from %s", mx, est)
     else:
         logger.warning("CPI index empty — using flat fallback")
 
@@ -157,6 +208,12 @@ def _do_refresh() -> None:
             logger.warning("CPI fetch: no MoM rows found in CSV")
             return
         new_index = _build_chain_index(mom)
+        with _lock:
+            current_end = max(_index, default="")
+        if max(new_index) < current_end:
+            logger.warning("CPI fetch ends at %s, have %s — keeping current index",
+                           max(new_index), current_end)
+            return
         _apply_index(new_index)
         _save_cache(new_index)
     except Exception:
@@ -175,7 +232,7 @@ def bootstrap() -> None:
             age_days = (datetime.now(timezone.utc) - ts).days
         except (ValueError, TypeError):
             age_days = _STALE_DAYS + 1
-        if age_days <= _STALE_DAYS:
+        if cache.get("schema") == _CACHE_SCHEMA and age_days <= _STALE_DAYS:
             logger.info("CPI cache age %d days — skipping refresh", age_days)
             return
         logger.info("CPI cache %d days old — refreshing in background", age_days)
@@ -193,8 +250,8 @@ def refresh() -> None:
 def get_deflator(from_ym: tuple[int, int], to_ym: tuple[int, int], fallback_rate: float) -> float:
     """Return the cumulative price-level ratio CPI[to_ym] / CPI[from_ym].
 
-    Dividing nominal savings earned in from_ym by this value gives real savings
-    expressed in to_ym purchasing power.
+    Dzielenie przez wynik przelicza kwotę z to_ym na złote z from_ym
+    (nie odwrotnie).
 
     Falls back to (1 + fallback_rate) ** years for months not yet in the index
     (e.g. the current month before GUS publishes it).
@@ -226,10 +283,26 @@ def get_deflator(from_ym: tuple[int, int], to_ym: tuple[int, int], fallback_rate
     return (1.0 + fallback_rate) ** years
 
 
-def coverage_desc() -> str:
+def estimated_from(today_ym: tuple[int, int]) -> Optional[str]:
+    """Pierwszy brakujący miesiąc "RRRR-MM", gdy indeks kończy się ponad 3 miesiące
+    przed today_ym; inaczej None (także dla pustego indeksu)."""
+    with _lock:
+        idx = _index
+    if not idx:
+        return None
+    last = max(idx)
+    ly, lm = int(last[:4]), int(last[5:])
+    if (today_ym[0] - ly) * 12 + (today_ym[1] - lm) <= _MAX_LAG_MONTHS:
+        return None
+    return _ym_key(*_next_ym(ly, lm))
+
+
+def coverage_desc(today_ym: Optional[tuple[int, int]] = None) -> str:
     """Return a short human-readable string describing the CPI data coverage."""
     with _lock:
         idx = _index
     if not idx:
         return "flat fallback"
-    return f"GUS ({min(idx)}..{max(idx)})"
+    est = estimated_from(today_ym) if today_ym else None
+    suffix = f", szacunek od {est}" if est else ""
+    return f"GUS ({min(idx)}..{max(idx)}{suffix})"

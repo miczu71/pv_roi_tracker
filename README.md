@@ -143,11 +143,11 @@ All sensors appear under one device **PV ROI Tracker** in HA Settings → Device
 | `pv_roi_tracker_rcem_scrape_status` | RCEm Scrape Status | — | ok / pending / retrying / error |
 | `pv_roi_tracker_projected_month_kwh` | PV Projected Month kWh | kWh | Solcast-based |
 | `pv_roi_tracker_projected_month_savings` | PV Projected Month Savings | PLN | Solcast × historic zł/kWh |
-| `pv_roi_tracker_real_total_savings` | PV Real Total Savings | PLN | CPI-deflated |
-| `pv_roi_tracker_real_roi_pct` | PV Real ROI | % | CPI-deflated |
+| `pv_roi_tracker_real_total_savings` | PV Real Total Savings | PLN | savings CPI-deflated to commissioning-month złoty |
+| `pv_roi_tracker_real_roi_pct` | PV Real ROI | % | (subsidy + real savings) / gross investment, in commissioning-month złoty |
 | `pv_roi_tracker_npv` | PV NPV | PLN | at `discount_rate_real`, over the rated asset lifetime (`asset_lifetime_years`, default 25 yr) with yearly panel degradation (`panel_degradation_pct_year`, default 0.5 %/yr) — **not** truncated at nominal payback (a payback-truncated horizon makes inflows equal the outflow by construction, pinning NPV/IRR near zero regardless of performance; fixed in v0.31.0) |
 | `pv_roi_tracker_irr_pct` | PV IRR | % | same horizon as NPV above |
-| `pv_roi_tracker_vs_bond_delta` | PV vs Bond Delta | PLN | vs `comparison_yield_rate` |
+| `pv_roi_tracker_vs_bond_delta` | PV vs Bond Delta | PLN | savings to date − value of a `comparison_yield_rate` bond bought with the net investment (installation value not counted) |
 | `pv_roi_tracker_cumulative_inflation` | PV Cumulative Inflation | % | GUS CPI |
 | `pv_roi_tracker_self_consumption_rate` | PV Self-Consumption Rate | % | Σ self-consumed / Σ produced |
 | `pv_roi_tracker_autarky` | PV Autarky | % | Σ self-consumed / Σ consumed |

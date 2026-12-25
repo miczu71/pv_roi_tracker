@@ -78,6 +78,25 @@ def test_api_data_has_no_store(client):
     assert resp.headers['Cache-Control'] == 'no-store'
 
 
+def test_api_data_deflator_from_commissioning_and_bills(client, monkeypatch):
+    from datetime import date
+    from pv_roi_tracker import cpi_fetcher
+    from pv_roi_tracker.models import MonthlyRecord
+    from pv_roi_tracker.roi import calculate
+
+    monkeypatch.setattr(cpi_fetcher, '_index', {'2024-01': 100.0, '2024-02': 102.0})
+    monkeypatch.setattr(web, '_state', dict(web._state))
+    records = [MonthlyRecord(year=2024, month=m, produced_kwh=500.0, consumed_kwh=400.0,
+                             purchased_kwh=100.0, buy_price_pln_kwh=1.0,
+                             self_consumed_savings_pln=300.0, feedin_revenue_pln=50.0)
+               for m in (1, 2)]
+    web.update_state(calculate(records, today=date(2024, 3, 15)), records, None)
+
+    rows = client.get('/api/data').get_json()['records']
+    assert [r['cpi_deflator'] for r in rows] == [1.0, 1.02]
+    assert (rows[0]['bill_without_pv'], rows[0]['bill_with_pv']) == (400.0, 50.0)
+
+
 def test_no_duplicated_charset_in_content_type(client):
     """Regression guard: Werkzeug appends '; charset=utf-8' to text/* mimetypes
     unconditionally, so passing an already-charset-qualified mimetype string

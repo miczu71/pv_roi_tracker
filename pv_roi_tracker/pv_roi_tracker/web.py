@@ -21,7 +21,7 @@ from .invoice_parser import _G13_ZONE_FIELDS
 from .models import MonthlyRecord
 from .tariff_invoice_check import G13_ZONES
 from .tariff_zones import THREE_ZONE_TARIFFS
-from .roi import RoiResult, bill_comparison as _bill_comparison, underperformance_analysis as _underperformance_analysis
+from .roi import RoiResult, bill_comparison as _bill_comparison, month_bills as _month_bills, underperformance_analysis as _underperformance_analysis
 from .tariff_analysis import _month_label
 
 app = Flask(__name__)
@@ -465,11 +465,11 @@ def api_data():
     from . import rcem_scraper as _rs
     corrections = _rs._load_corrections()
 
-    # Deflatory CPI do wykresu oszczędności realnych (PLN dzisiejsze)
+    # Deflatory CPI do wykresu oszczędności realnych (zł z miesiąca uruchomienia)
     import os as _os
     from . import cpi_fetcher as _cpi
     _infl = float(_os.environ.get('INFLATION_RATE', '0.05'))
-    today_ym_t = (today.year, today.month)
+    comm = result.commissioning_date
 
     # Rozjazd rodzin produkcji (balance.py) — tylko do wyświetlenia w
     # diagnostyce zakładki Historia, patrz docs/BLUEPRINT.md 0.35.3. Zbiór
@@ -509,6 +509,7 @@ def api_data():
         consumed = r.consumed_kwh or 0.0
         sc_kwh = r.self_consumed_kwh or 0.0
         self_suff = round(sc_kwh / consumed * 100, 1) if consumed > 0 else None
+        bills = _month_bills(r)
         records_out.append({
             'month_label': _month_label(r.year, r.month),
             'month_key': month_key,
@@ -536,10 +537,10 @@ def api_data():
             'purchased_kwh_zones': r.purchased_kwh_zones,
             'tariff': r.tariff,
             'feedin_corrections': corrections.get(month_key) or None,
-            'cpi_deflator': round(_cpi.get_deflator((r.year, r.month), today_ym_t, _infl), 4),
+            'cpi_deflator': round(_cpi.get_deflator((comm.year, comm.month), (r.year, r.month), _infl), 4) if comm else 1.0,
             # v0.27.0: rachunek „bez PV vs z PV"
-            'bill_without_pv': round(consumed * buy_px, 2) if consumed > 0 and buy_px > 0 else None,
-            'bill_with_pv': round(purchased * buy_px - feedin_rev, 2) if consumed > 0 and buy_px > 0 else None,
+            'bill_without_pv': round(bills[0], 2) if bills else None,
+            'bill_with_pv': round(bills[1], 2) if bills else None,
             # 0.35.3: diagnostyka rozjazdu rodzin produkcji — patrz balance.py.
             # Informacyjne, nie wpływa na health/roi; None jeśli LTS-fetch
             # dla tego miesiąca nie zebrał drugiej rodziny.

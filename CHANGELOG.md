@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Naprawione
+- Dane CPI: GUS zmienił nazwę pliku — adres CSV jest teraz czytany ze strony publikacji (z adresem zapasowym).
+  Krótszy plik nie nadpisuje dłuższej historii, a przestarzałe dane są oznaczane „szacunek od RRRR-MM”.
+- ROI realny liczony w złotych z miesiąca uruchomienia: dawniejsze oszczędności ważą więcej, dotacja nie jest
+  pomniejszana, bieżący miesiąc jest wliczony. **Wartość `real_roi_pct` i `real_total_savings` zmieni się skokowo.**
+- „vs Obligacje”: po stronie PV same oszczędności, bez dotacji (obligacja startuje od wkładu po dotacji).
+  **Wartość `vs_bond_delta` zmieni się skokowo** (spadnie o kwotę dotacji).
+- Rachunek bez PV to rachunek z PV plus oszczędności miesiąca, więc suma zgadza się z oszczędnościami.
+- NPV/IRR: uwzględniony miesiąc uruchomienia; bieżący miesiąc liczony prognozą zamiast zera.
+
 ## [1.0.0] — 2026-12-24
 
 ### Dodane

@@ -14,12 +14,25 @@ from . import cpi_fetcher as _cpi
 
 # ── Rachunek „bez PV vs z PV" ────────────────────────────────────────────────
 
+def month_bills(r: MonthlyRecord) -> Optional[tuple[float, float]]:
+    """(rachunek bez PV, rachunek z PV) miesiąca; None bez zużycia lub ceny zakupu.
+
+    z PV   = zakup × cena − przychód ze sprzedaży
+    bez PV = z PV + oszczędności miesiąca (_msav)
+    """
+    buy_px = r.buy_price_pln_kwh or 0.0
+    if (r.consumed_kwh or 0.0) <= 0 or buy_px <= 0:
+        return None
+    with_pv = (r.purchased_kwh or 0.0) * buy_px - (r.feedin_revenue_pln or 0.0)
+    return with_pv + _msav(r), with_pv
+
+
 def bill_comparison(records: list[MonthlyRecord]) -> dict:
     """Rachunek hipotetyczny 'bez PV' vs rzeczywisty 'z PV', per miesiąc.
 
-    bill_without_pv = consumed_kwh × buy_price          (cały dom z sieci)
     bill_with_pv    = purchased_kwh × buy_price − feedin_revenue  (rzeczywisty)
-    saved           = bill_without_pv − bill_with_pv     ≈ autokonsumpcja + przychód
+    bill_without_pv = bill_with_pv + oszczędności miesiąca        (patrz month_bills)
+    saved           = bill_without_pv − bill_with_pv
 
     Zwraca dict:
       months:          [{ym, bill_without_pv, bill_with_pv, saved, savings_pct}]
@@ -28,14 +41,10 @@ def bill_comparison(records: list[MonthlyRecord]) -> dict:
     """
     months = []
     for r in sorted(records, key=lambda x: (x.year, x.month)):
-        consumed = r.consumed_kwh or 0.0
-        buy_px   = r.buy_price_pln_kwh or 0.0
-        if consumed <= 0 or buy_px <= 0:
+        bills = month_bills(r)
+        if bills is None:
             continue
-        bill_without = round(consumed * buy_px, 2)
-        purchased    = r.purchased_kwh or 0.0
-        feedin_rev   = r.feedin_revenue_pln or 0.0
-        bill_with    = round(purchased * buy_px - feedin_rev, 2)
+        bill_without, bill_with = (round(v, 2) for v in bills)
         saved        = round(bill_without - bill_with, 2)
         savings_pct  = round(saved / bill_without * 100, 1) if bill_without > 0 else 0.0
         months.append({
@@ -346,8 +355,9 @@ def _build_lifetime_cashflows(
     z: float = 0.0,
     cv: float = 0.0,
 ) -> list[float]:
-    """Miesięczny wektor przepływów: -net_inv w miesiącu uruchomienia, potem
-    rzeczywiste miesięczne oszczędności do dziś, potem prognoza do końca
+    """Miesięczny wektor przepływów: -net_inv + oszczędności w miesiącu
+    uruchomienia, potem rzeczywiste miesięczne oszczędności, bieżący miesiąc
+    z prognozy (bez degradacji), potem prognoza do końca
     zakładanej żywotności (asset_lifetime_years), z roczną degradacją
     panel_degradation_pct_year nałożoną na sezonową średnią. Współdzielone
     przez calculate() (NPV/IRR, z domyślnym z=0 — bez wariancji) i
@@ -359,10 +369,12 @@ def _build_lifetime_cashflows(
     net_inv = gross_investment - subsidy
     hist_by_ym = {(r.year, r.month): _msav(r) for r in complete}
     n_hist = (today.year - commissioning_date.year) * 12 + (today.month - commissioning_date.month)
-    cfs: list[float] = [-net_inv]
-    for i in range(1, n_hist + 1):
+    cfs: list[float] = []
+    for i in range(n_hist):
         d = commissioning_date + relativedelta(months=i)
         cfs.append(hist_by_ym.get((d.year, d.month), 0.0))
+    cfs.append(max((monthly_avg_savings or 0.0) * factors.get(today.month, 1.0) * (1.0 + z * cv), 0.0))
+    cfs[0] -= net_inv
 
     horizon_months = round(asset_lifetime_years * 12)
     fwd_months_needed = max(0, horizon_months - n_hist)
@@ -566,8 +578,8 @@ def calculate(
     npv_v = irr_pct_v = counterfactual_bond = counterfactual_delta = None
     cum_infl_pct = 0.0
 
-    inflation_src = _cpi.coverage_desc()
     today_ym = (today.year, today.month)
+    inflation_src = _cpi.coverage_desc(today_ym)
 
     if commissioning_date is not None:
         years_elapsed = (today - commissioning_date).days / 365.25
@@ -577,15 +589,16 @@ def calculate(
         cum_defl = _cpi.get_deflator(comm_ym, today_ym, inflation)
         cum_infl_pct = round((cum_defl - 1.0) * 100.0, 2)
 
-        # Deflate each historical month's savings to today's PLN using real CPI
+        # ROI realny w złotych z miesiąca uruchomienia: oszczędności każdego
+        # miesiąca (z bieżącym) sprowadzone CPI; dotacja i inwestycja są już w
+        # tych złotych.
         real_sav = sum(
-            _msav(r) / _cpi.get_deflator((r.year, r.month), today_ym, inflation)
-            for r in complete if _msav(r) > 0
+            _msav(r) / _cpi.get_deflator(comm_ym, (r.year, r.month), inflation)
+            for r in records if _msav(r) != 0
         )
         real_total_savings = round(real_sav, 2)
-        real_subsidy = subsidy / _cpi.get_deflator(comm_ym, today_ym, inflation)
-        real_total_return_v = round(real_sav + real_subsidy, 2)
-        real_roi_pct_v = round(real_total_return_v / gross_investment * 100.0, 2) if gross_investment else None
+        real_total_return_v = round(real_sav + subsidy, 2)
+        real_roi_pct_v = round((real_sav + subsidy) / gross_investment * 100.0, 2) if gross_investment else None
 
         # Build monthly cashflow vector from commissioning through the asset's
         # full rated lifetime (not just until nominal payback — see the note
@@ -604,7 +617,7 @@ def calculate(
             irr_pct_v = round(((1.0 + irr_m) ** 12 - 1.0) * 100.0, 2)
 
         counterfactual_bond = round(net_inv * (1.0 + comparison_yield) ** years_elapsed, 2)
-        counterfactual_delta = round(total_return - counterfactual_bond, 2)
+        counterfactual_delta = round(total_savings - counterfactual_bond, 2)
 
     return RoiResult(
         self_consumption_savings=round(sc_sav,  2),

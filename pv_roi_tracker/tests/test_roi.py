@@ -356,20 +356,21 @@ def test_degradation_warranty_flag_respects_custom_threshold():
 
 
 def _bill_month(year, month_num, consumed=400.0, purchased=100.0,
-                buy_price=1.0, feedin_rev=50.0):
+                buy_price=1.0, feedin_rev=50.0, self_sav=300.0):
     return MonthlyRecord(
         year=year, month=month_num,
         consumed_kwh=consumed,
         purchased_kwh=purchased,
         buy_price_pln_kwh=buy_price,
         feedin_revenue_pln=feedin_rev,
+        self_consumed_savings_pln=self_sav,
     )
 
 
 def test_bill_comparison_basic():
-    # consumed=400, buy=1.0 → without_pv=400
     # purchased=100, buy=1.0, feedin=50 → with_pv=100−50=50
-    # saved = 400−50 = 350
+    # oszczędności = 300 (autokonsumpcja) + 50 (sprzedaż) → without_pv = 50+350 = 400
+    # saved = 350
     r = _bill_month(2025, 1, consumed=400.0, purchased=100.0, buy_price=1.0, feedin_rev=50.0)
     out = bill_comparison([r])
     assert len(out['months']) == 1
@@ -414,6 +415,101 @@ def test_bill_comparison_sorted_chronologically():
     out = bill_comparison(records)
     yms = [m['ym'] for m in out['months']]
     assert yms == sorted(yms)
+
+
+def test_bill_comparison_total_saved_equals_msav_of_months_with_data():
+    a = _bill_month(2025, 1, consumed=400.0, self_sav=123.0, feedin_rev=45.0)
+    a.battery_arbitrage_savings_pln = 7.0
+    b = _bill_month(2025, 2, consumed=900.0, self_sav=10.0, feedin_rev=0.0)
+    no_data = _bill_month(2025, 3, consumed=0.0, self_sav=999.0)
+    out = bill_comparison([a, b, no_data])
+    assert out['total_saved'] == pytest.approx(123.0 + 45.0 + 7.0 + 10.0)
+
+
+def test_month_bills_none_without_data():
+    from pv_roi_tracker.roi import month_bills
+    assert month_bills(_bill_month(2025, 1, consumed=0.0)) is None
+    assert month_bills(_bill_month(2025, 1, buy_price=0.0)) is None
+    assert month_bills(_bill_month(2025, 1)) == pytest.approx((400.0, 50.0))
+
+
+# ── ROI realny, obligacje, przepływy ──────────────────────────────────────────
+
+def _cpi_index(monkeypatch, monthly):
+    """Indeks CPI od 2023-12 do 2026-12 o stałym miesięcznym wzroście `monthly`."""
+    from pv_roi_tracker import cpi_fetcher
+    index, val = {'2023-12': 100.0}, 100.0
+    for y in (2024, 2025, 2026):
+        for m in range(1, 13):
+            val *= 1.0 + monthly
+            index[f'{y}-{m:02d}'] = val
+    monkeypatch.setattr(cpi_fetcher, '_index', index)
+
+
+def test_real_roi_equals_nominal_at_zero_inflation(monkeypatch):
+    _cpi_index(monkeypatch, 0.0)
+    records = [month(2024, m) for m in range(1, 7)]
+    r = calculate(records, today=date(2024, 6, 15), inflation=0.0)
+    assert r.real_total_savings == pytest.approx(r.total_savings)   # łącznie z bieżącym miesiącem
+    assert r.real_roi_pct == r.roi_pct
+
+
+def test_real_roi_below_nominal_and_subsidy_not_deflated(monkeypatch):
+    _cpi_index(monkeypatch, 0.01)
+    records = [month(2024, m) for m in range(1, 7)]
+    r = calculate(records, today=date(2025, 6, 15))
+    assert r.real_roi_pct < r.roi_pct
+    assert r.real_total_return == pytest.approx(r.real_total_savings + r.subsidy)
+    expected = sum(600.0 / 1.01 ** i for i in range(6))
+    assert r.real_total_savings == pytest.approx(expected, abs=0.01)
+
+
+def test_real_savings_weight_older_months_more(monkeypatch):
+    _cpi_index(monkeypatch, 0.01)
+
+    def real(rich_month):
+        records = [month(2024, 1, savings=0.0, feedin=0.0),
+                   month(2024, rich_month, savings=1000.0, feedin=0.0)]
+        records[0].self_consumed_savings_pln = 1.0
+        return calculate(records, today=date(2025, 6, 15)).real_total_savings
+
+    assert real(2) > real(12)
+
+
+def test_calculate_marks_estimated_inflation(monkeypatch):
+    _cpi_index(monkeypatch, 0.01)
+    r = calculate([month(2024, 1)], today=date(2027, 6, 15))
+    assert 'szacunek od 2027-01' in r.inflation_source
+
+
+def test_bond_delta_compares_savings_without_subsidy():
+    records = [month(2024, m) for m in range(1, 7)]
+    r = calculate(records, today=date(2025, 6, 15))
+    assert r.counterfactual_delta == pytest.approx(
+        r.total_savings - r.counterfactual_bond_value, abs=0.01)
+
+
+def _cashflows(records, commissioning, today, avg=200.0, factors=None, **kw):
+    from pv_roi_tracker.roi import _build_lifetime_cashflows
+    return _build_lifetime_cashflows(
+        records, commissioning, today, avg, factors or {}, 1000.0, 400.0, 2.0, 0.5, **kw)
+
+
+def test_cashflows_include_commissioning_and_current_month():
+    today = date(2026, 3, 15)
+    records = [month(2026, 1, savings=100.0, feedin=0.0),
+               month(2026, 2, savings=150.0, feedin=0.0)]
+    cfs = _cashflows(records, date(2026, 1, 1), today, factors={3: 1.5}, z=1.0, cv=0.1)
+    assert cfs[0] == pytest.approx(-600.0 + 100.0)
+    assert cfs[1] == pytest.approx(150.0)
+    assert cfs[2] == pytest.approx(200.0 * 1.5 * 1.1)   # bieżący: prognoza bez degradacji
+    assert len(cfs) == 1 + 24
+
+
+def test_cashflows_commissioned_in_current_month():
+    cfs = _cashflows([], date(2026, 3, 1), date(2026, 3, 15))
+    assert cfs[0] == pytest.approx(-600.0 + 200.0)
+    assert len(cfs) == 1 + 24
 
 
 # ── underperformance_analysis ─────────────────────────────────────────────────

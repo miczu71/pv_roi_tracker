@@ -181,11 +181,11 @@ function renderCards(s) {
     s.solcast_projected_kwh != null ? { lbl: 'Prognoza produkcji', val: kwh(s.solcast_projected_kwh), sub: 'produkcja + Solcast 7 dni' } : null,
     s.projected_month_savings_pln != null ? { lbl: 'Prognoza oszcz. (mies.)', val: pln(s.projected_month_savings_pln), sub: 'Solcast × sr. zl/kWh (mies.)', cls: 'c-green' } : null,
     // Financial analysis
-    s.real_roi_pct != null ? { lbl: 'ROI realny', val: pct(s.real_roi_pct), sub: 'po inflacji ' + num(s.cumulative_inflation_pct, 1) + '% (' + (s.inflation_source && s.inflation_source !== 'flat fallback' ? 'GUS' : 'szacunek') + ')', cls: s.real_roi_pct >= 100 ? 'c-green' : 'c-blue' } : null,
+    s.real_roi_pct != null ? { lbl: 'ROI realny', val: pct(s.real_roi_pct), sub: 'w zł z daty uruchomienia, po inflacji ' + num(s.cumulative_inflation_pct, 1) + '% (' + (s.inflation_source && s.inflation_source !== 'flat fallback' ? 'GUS' : 'szacunek') + ((s.inflation_source || '').match(/, szacunek od \d{4}-\d{2}/) || [''])[0] + ')', cls: s.real_roi_pct >= 100 ? 'c-green' : 'c-blue' } : null,
     s.cumulative_inflation_pct != null ? { lbl: 'Inflacja skumulowana', val: pct(s.cumulative_inflation_pct), sub: 'od uruchomienia · ' + (s.inflation_source || 'szacunek') } : null,
     s.npv != null ? { lbl: 'NPV @ 4%', val: pln(s.npv), sub: 'stopa dyskontowa 4%', cls: s.npv >= 0 ? 'c-green' : '' } : null,
     s.irr_pct != null ? { lbl: 'IRR', val: pct(s.irr_pct), sub: 'wewnętrzna stopa zwrotu', cls: 'c-green' } : null,
-    s.counterfactual_delta != null ? { lbl: 'vs Obligacje 10Y', val: pln(s.counterfactual_delta), sub: 'PV vs 5.5% obligacja', cls: s.counterfactual_delta >= 0 ? 'c-green' : '' } : null,
+    s.counterfactual_delta != null ? { lbl: 'vs Obligacje 10Y', val: pln(s.counterfactual_delta), sub: 'gotówka z PV do dziś vs obligacja 5,5%, bez wartości instalacji', cls: s.counterfactual_delta >= 0 ? 'c-green' : '' } : null,
     { lbl: 'Zysk netto', val: pln(s.net_profit || 0), cls: (s.net_profit || 0) > 0 ? 'c-green' : '', sub: (s.net_profit || 0) > 0 ? 'ponad inwestycje brutto' : 'przed splata' },
     s.self_sufficiency_avg != null ? { lbl: 'Autarkia', val: pct(s.self_sufficiency_avg), sub: 'udzial autokonsumpcji' } : null,
     s.self_consumption_rate_pct != null ? { lbl: 'Autokonsumpcja', val: fmt(s.self_consumption_rate_pct, 1, '%'), sub: 'udział produkcji zużytej na miejscu' } : null,
@@ -1575,7 +1575,7 @@ function renderCpiRealChart(records) {
     type: 'line',
     data: { labels, datasets: [
       { label: 'Nominalne (zł)', data: nominal, borderColor: '#2563eb', fill: false, tension: .3, pointRadius: 0 },
-      { label: 'Realne (dzisiejsze zł, CPI GUS)', data: real, borderColor: '#b45309', borderDash: [5,3], fill: false, tension: .3, pointRadius: 0 },
+      { label: 'Realne (zł z daty uruchomienia, CPI GUS)', data: real, borderColor: '#b45309', borderDash: [5,3], fill: false, tension: .3, pointRadius: 0 },
     ]},
     options: {
       responsive: true, maintainAspectRatio: false,
@@ -3618,11 +3618,11 @@ const _DOCS_HTML = `
 <tr><td><code>pv_roi_tracker_rcem_scrape_status</code></td><td>Status pobierania RCEm z PSE</td><td>—</td></tr>
 <tr><td><code>pv_roi_tracker_projected_month_kwh</code></td><td>Prognoza produkcji (Solcast)</td><td>kWh</td></tr>
 <tr><td><code>pv_roi_tracker_projected_month_savings</code></td><td>Prognoza oszczędności miesiąca</td><td>PLN</td></tr>
-<tr><td><code>pv_roi_tracker_real_total_savings</code></td><td>Realne oszczędności (deflacja CPI)</td><td>PLN</td></tr>
-<tr><td><code>pv_roi_tracker_real_roi_pct</code></td><td>Realny ROI (CPI)</td><td>%</td></tr>
+<tr><td><code>pv_roi_tracker_real_total_savings</code></td><td>Oszczędności realne w zł z daty uruchomienia (CPI)</td><td>PLN</td></tr>
+<tr><td><code>pv_roi_tracker_real_roi_pct</code></td><td>ROI realny: (dotacja + oszczędności realne w zł z daty uruchomienia) / inwestycja</td><td>%</td></tr>
 <tr><td><code>pv_roi_tracker_npv</code></td><td>NPV (wartość bieżąca netto)</td><td>PLN</td></tr>
 <tr><td><code>pv_roi_tracker_irr_pct</code></td><td>IRR (wewnętrzna stopa zwrotu)</td><td>%</td></tr>
-<tr><td><code>pv_roi_tracker_vs_bond_delta</code></td><td>Delta vs obligacja skarbowa</td><td>PLN</td></tr>
+<tr><td><code>pv_roi_tracker_vs_bond_delta</code></td><td>Oszczędności z PV do dziś minus wartość obligacji (wkład po dotacji), bez wartości instalacji</td><td>PLN</td></tr>
 <tr><td><code>pv_roi_tracker_cumulative_inflation</code></td><td>Skumulowana inflacja CPI (GUS)</td><td>%</td></tr>
 <tr><td><code>pv_roi_tracker_self_consumption_rate</code></td><td>Wskaźnik autokonsumpcji</td><td>%</td></tr>
 <tr><td><code>pv_roi_tracker_autarky</code></td><td>Autarkia energetyczna</td><td>%</td></tr>
