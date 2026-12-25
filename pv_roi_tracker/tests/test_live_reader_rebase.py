@@ -587,18 +587,18 @@ def test_zone_priced_sc_success_returns_pln_and_hourly_tag():
         return {'2026-07-01T10': 0.5}
 
     with patch.object(lr, 'get_hourly_role_kwh', side_effect=fake_role):
-        assert lr._zone_priced_sc(2026, 7, sources, lambda h: 0.8) == (1.2, 'hourly_zone', None)
+        assert lr._zone_priced_sc(2026, 7, sources, lambda h: 0.8) == (1.2, 'hourly_zone', None, None)
 
 
 def test_zone_priced_sc_empty_production_falls_back_to_monthly_avg():
     sources = {'solar': ['sensor.solar'], 'grid_export': ['sensor.export']}
     with patch.object(lr, 'get_hourly_role_kwh', return_value={}):
-        assert lr._zone_priced_sc(2026, 7, sources, lambda h: 0.8) == (None, 'monthly_avg', None)
+        assert lr._zone_priced_sc(2026, 7, sources, lambda h: 0.8) == (None, 'monthly_avg', None, None)
 
 
 def test_zone_priced_sc_without_price_at_returns_none_none():
     sources = {'solar': ['sensor.solar'], 'grid_export': ['sensor.export']}
-    assert lr._zone_priced_sc(2026, 7, sources, None) == (None, None, None)
+    assert lr._zone_priced_sc(2026, 7, sources, None) == (None, None, None, None)
 
 
 def test_get_hourly_role_kwh_sums_entities_and_skips_negative():

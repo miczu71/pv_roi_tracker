@@ -18,9 +18,9 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import historic_store, roi
-from .models import MonthlyRecord
+from .models import BATTERY_PARTS_FIELDS, MonthlyRecord, battery_benefit
 from .rebase import _roi_headline
-from .sc_pricing import battery_effect, hourly_sc, zone_priced_self_consumption
+from .sc_pricing import battery_effect, battery_parts, hourly_sc, zone_priced_self_consumption
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +119,9 @@ def _build(records: list, reconciled_months: set, fetch_hourly: FetchHourly,
         if new_bat is not None:
             changes['battery_arbitrage_savings_pln'] = new_bat
             changes['battery_pricing'] = 'hourly'
+        parts = battery_parts(produced_h, exported_h, charge_h, discharge_h, price_at)
+        if parts is not None:
+            changes.update(zip(BATTERY_PARTS_FIELDS, parts))
         d.update(changes)
         updates[(r.year, r.month)] = changes
 
@@ -131,6 +134,7 @@ def _build(records: list, reconciled_months: set, fetch_hourly: FetchHourly,
                            'new_battery_pln': d.get('battery_arbitrage_savings_pln'),
                            'old_battery_pricing': old_bat_pricing,
                            'new_battery_pricing': d.get('battery_pricing'),
+                           'benefit_pln': battery_benefit(MonthlyRecord.from_dict(d)),
                            'delta_pln': round(sum(deltas), 2) if deltas else None,
                            'kwh': kwh, 'frozen': frozen})
         new_dicts.append(d)

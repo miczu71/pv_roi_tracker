@@ -176,7 +176,8 @@ function renderCards(s) {
     { lbl: 'Srednia mies.',     val: pln(s.monthly_avg_savings),  sub: 'ost. ' + s.avg_window + ' mies.' },
     { lbl: 'Splata', val: s.payback_date || '—', sub: (s.years_to_payback != null ? 'za ' + num(s.years_to_payback, 1) + ' lat' : '') + (s.payback_date_p10 && s.payback_date_p90 ? '  •  P10: ' + s.payback_date_p10.slice(0,7) + '  P90: ' + s.payback_date_p90.slice(0,7) : '') },
     { lbl: 'Produkcja lacznie', val: kwh(s.total_produced_kwh),   sub: 'uzysk ' + num(s.specific_yield, 0) + ' kWh/kWp' },
-    bat !== 0 ? { lbl: 'Efekt baterii', val: pln(bat, 2), sub: 'ładowanie i rozładowanie wg cen (ujemny = straty)', cls: batCls } : null,
+    bat !== 0 ? { lbl: 'Efekt baterii', val: pln(bat, 2), sub: 'różnica cen ładowania i rozładowania; ujemny nie oznacza, że bateria przynosi stratę', cls: batCls } : null,
+    s.battery_benefit != null ? { lbl: 'Korzyść z baterii', val: pln(s.battery_benefit, 2), sub: 'wobec sprzedaży nadwyżki (' + s.battery_benefit_months + ' mies.' + (s.battery_benefit_12m != null ? '; ost. 12: ' + pln(s.battery_benefit_12m) : '') + '), poza sumą ROI', cls: s.battery_benefit > 0 ? 'c-green' : '' } : null,
     bat !== 0 && s.total_savings > 0 ? { lbl: 'Udział baterii', val: pct(bat / s.total_savings * 100), sub: 'bateria w łącznych oszczędnościach', cls: batCls } : null,
     s.best_month  ? { lbl: 'Najlepszy miesiac',  val: pln(s.best_month.savings),  sub: s.best_month.label,  cls: 'c-green' } : null,
     s.worst_month ? { lbl: 'Najslabszy miesiac', val: pln(s.worst_month.savings), sub: s.worst_month.label } : null,
@@ -375,14 +376,16 @@ function renderArbitrageChart(records) {
       labels,
       datasets: [{ label: 'Efekt baterii (zl)', data: values,
         backgroundColor: values.map(v => v >= 0 ? 'rgba(22,163,74,0.75)' : 'rgba(220,38,38,0.75)'),
-        borderColor: values.map(v => v >= 0 ? '#16a34a' : '#dc2626'), borderWidth: 1 }],
+        borderColor: values.map(v => v >= 0 ? '#16a34a' : '#dc2626'), borderWidth: 1 },
+        { label: 'Korzyść wobec sprzedaży (zl)', data: recent.map(r => r.battery_benefit ?? null),
+          backgroundColor: 'rgba(37,99,235,0.70)', borderColor: '#2563eb', borderWidth: 1 }],
     },
     options: {
       responsive: true, maintainAspectRatio: false,
       interaction: { mode: 'index', intersect: false },
       plugins: {
-        legend: { display: false },
-        tooltip: { callbacks: { label: c => 'Efekt baterii: ' + Number(c.raw).toLocaleString('pl-PL', {minimumFractionDigits: 2}) + ' zl' } }
+        legend: { display: true, labels: { boxWidth: 12, font: { size: 10 } } },
+        tooltip: { callbacks: { label: c => c.raw == null ? null : c.dataset.label.replace(' (zl)', '') + ': ' + Number(c.raw).toLocaleString('pl-PL', {minimumFractionDigits: 2}) + ' zl' } }
       },
       scales: {
         x: { ticks: { maxTicksLimit: 24, font: { size: 9 }, maxRotation: 45 } },
@@ -874,7 +877,8 @@ function renderHistTable(records, monthClosed, invoices) {
     '<th title="PLN/kWh RCEm">RCEm</th>' +
     '<th title="PLN oszczednosci autokonsumpcji">Oszcz. autokons.</th>' +
     '<th title="PLN przychod ze sprzedazy">Przych. sprzedazy</th>' +
-    '<th title="PLN efekt baterii: ladowanie i rozladowanie wg cen (ujemny = straty)">Efekt baterii</th>' +
+    '<th title="PLN efekt baterii: różnica cen ładowania i rozładowania (ujemny nie oznacza straty)">Efekt baterii</th>' +
+    '<th title="PLN wobec sprzedaży nadwyżki po RCEm; nie wchodzi do sumy">Korzyść z baterii</th>' +
     '<th title="PLN lacznie w miesiacu">Łącznie mies.</th>' +
     '<th title="PLN kumulatywnie">Kumulatywnie</th>' +
     '<th>ROI</th>' +
@@ -899,6 +903,7 @@ function renderHistTable(records, monthClosed, invoices) {
     t.self_sav    += r.self_savings          || 0;
     t.feedin      += r.feedin_revenue        || 0;
     t.arbitrage   += r.battery_arbitrage_savings || 0;
+    if (r.battery_benefit != null) { t.benefit = (t.benefit || 0) + r.battery_benefit; }
     t.total       += r.month_savings         || 0;
     t.purchase    += r.purchase_cost_pln     || 0;
     t.net_grid    += r.net_grid_cost         || 0;
@@ -927,6 +932,7 @@ function renderHistTable(records, monthClosed, invoices) {
       '<td>' + pln(t.self_sav,  0) + '</td>' +
       '<td>' + pln(t.feedin,   0) + '</td>' +
       '<td>' + pln(t.arbitrage,0) + '</td>' +
+      '<td>' + pln(t.benefit, 0) + '</td>' +
       '<td>' + pln(t.total,    0) + '</td>' +
       '<td colspan="2">—</td>' +
       '<td>' + suff + '</td>' +
@@ -998,6 +1004,7 @@ function renderHistTable(records, monthClosed, invoices) {
       '<td>' + pln(r.self_savings, 2) + '</td>' +
       '<td>' + pln(r.feedin_revenue, 2) + '</td>' +
       '<td>' + pln(r.battery_arbitrage_savings, 2) + '</td>' +
+      '<td>' + pln(r.battery_benefit, 2) + '</td>' +
       '<td>' + pln(r.month_savings, 2) + '</td>' +
       '<td>' + pln(r.cumulative_return) + '</td>' +
       '<td>' + pct(r.roi_pct) + '</td>' +
@@ -2458,10 +2465,11 @@ function _scRepriceTable(d) {
     '<tr><td>' + _esc(m.ym) + '</td>' +
     '<td>' + pln(m.old_pln, 2) + '</td><td>' + pln(m.new_pln, 2) + '</td>' +
     '<td>' + pln(m.old_battery_pln, 2) + '</td><td>' + pln(m.new_battery_pln, 2) + '</td>' +
+    '<td>' + pln(m.benefit_pln, 2) + '</td>' +
     '<td>' + _esc(m.old_battery_pricing || '—') + ' → ' + _esc(m.new_battery_pricing || '—') + '</td>' +
     '<td>' + pln(m.delta_pln, 2) + '</td></tr>').join('');
   return '<table><thead><tr><th>Miesiąc</th><th>Autokons. było</th><th>Autokons. będzie</th>' +
-    '<th>Bateria było</th><th>Bateria będzie</th><th>Wycena baterii</th><th>Różnica</th></tr></thead>' +
+    '<th>Bateria było</th><th>Bateria będzie</th><th>Korzyść</th><th>Wycena baterii</th><th>Różnica</th></tr></thead>' +
     '<tbody>' + rows + '</tbody></table>';
 }
 
@@ -3660,6 +3668,7 @@ const _DOCS_HTML = `
 <h2>Wzór ROI</h2>
 <table><thead><tr><th>Składnik</th><th>Formuła</th></tr></thead><tbody>
 <tr><td>Status</td><td><code>dofinansowanie + (autokonsumpcja + odsprzedaż + efekt baterii)</code></td></tr>
+<tr><td>Korzyść z baterii (poza ROI)</td><td><code>rozładowanie × cena godziny − doładowanie z sieci × cena godziny − ładowanie z PV × RCEm</code>; przy ładowaniu mieszanym najpierw liczone jest PV (przybliżenie)</td></tr>
 <tr><td>ROI %</td><td><code>status / koszt_brutto × 100</code></td></tr>
 <tr><td>Pozostało do spłaty</td><td><code>max(0, koszt_brutto − status)</code></td></tr>
 <tr><td>Miesięcy do spłaty</td><td><code>pozostało / średnie_miesięczne_oszczędności</code></td></tr>

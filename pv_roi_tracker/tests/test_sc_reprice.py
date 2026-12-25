@@ -6,7 +6,7 @@ import json
 import pytest
 
 from pv_roi_tracker import historic_store, sc_reprice
-from pv_roi_tracker.models import MonthlyRecord
+from pv_roi_tracker.models import BATTERY_PARTS_FIELDS, MonthlyRecord
 
 H1, H2 = '2026-06-10T10', '2026-06-10T11'
 
@@ -242,7 +242,7 @@ def test_apply_changes_exactly_four_fields(tmp_path):
     old = json.loads(path.read_text())['months'][0]
     sc_reprice.apply(path, fetch_hourly=_fetch_bat, price_at=_price)
     new = json.loads(path.read_text())['months'][0]
-    assert {k for k in set(old) | set(new) if old.get(k) != new.get(k)} == set(_FOUR)
+    assert {k for k in set(old) | set(new) if old.get(k) != new.get(k)} == set(_FOUR) | set(BATTERY_PARTS_FIELDS)
     assert new['battery_arbitrage_savings_pln'] == 2.0
     assert new['battery_pricing'] == 'hourly'
 
@@ -300,7 +300,9 @@ def test_manual_values_survive_reprice(tmp_path):
     historic_store.patch_month_field(2026, 6, 'battery_arbitrage_savings_pln', 45.0, path)
     before = json.loads(path.read_text())['months'][0]
     rep = sc_reprice.apply(path, fetch_hourly=_fetch_bat, price_at=_price)
-    assert json.loads(path.read_text())['months'][0] == before
+    after = json.loads(path.read_text())['months'][0]
+    # składniki korzyści z baterii dochodzą też przy ręcznych kwotach, reszta bez zmian
+    assert {k for k in after if after[k] != before.get(k)} == set(BATTERY_PARTS_FIELDS)
     m = _by_ym(rep)['2026-06']
     assert (m['method'], m['new_pln'], m['new_battery_pln']) == ('manual', 123.0, 45.0)
     assert (m['new_battery_pricing'], m['delta_pln']) == ('manual', 0.0)
@@ -344,3 +346,27 @@ def test_apply_without_concurrent_change_reports_nothing_skipped(tmp_path):
 def test_report_lists_months_without_hourly_data():
     assert sc_reprice.simulate([_bat_rec()], fetch_hourly=_fetch_empty, price_at=_price)['no_data'] == ['2026-06']
     assert sc_reprice.simulate([_bat_rec()], fetch_hourly=_fetch_bat, price_at=_price)['no_data'] == []
+
+
+def _fetch_parts(y, m):
+    return {H1: 5.0, H2: 0.0}, {H1: 1.0, H2: 0.0}, {H1: 2.0}, {H2: 1.0}
+
+
+def test_apply_stores_battery_parts_even_for_manual_battery(tmp_path):
+    path = tmp_path / 'historic.json'
+    historic_store.save([_bat_rec(pricing='manual')], path)
+    sc_reprice.apply(path, fetch_hourly=_fetch_parts, price_at=_price)
+    m = json.loads(path.read_text())['months'][0]
+    assert m['battery_arbitrage_savings_pln'] == 7.0
+    assert m['battery_pv_charge_kwh'] == 2.0
+    assert m['battery_grid_charge_pln'] == 0.0
+
+
+def test_replace_month_keeps_battery_parts_when_hourly_data_missing(tmp_path):
+    path = tmp_path / 'historic.json'
+    old = _rec(sc=10.0)
+    old.battery_discharge_value_pln, old.battery_grid_charge_pln, old.battery_pv_charge_kwh = 9.0, 1.0, 5.0
+    historic_store.save([old], path)
+    historic_store.replace_month(_rec(sc=11.0), path)
+    m = json.loads(path.read_text())['months'][0]
+    assert (m['battery_discharge_value_pln'], m['battery_grid_charge_pln'], m['battery_pv_charge_kwh']) == (9.0, 1.0, 5.0)

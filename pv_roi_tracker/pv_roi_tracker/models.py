@@ -73,6 +73,10 @@ class MonthlyRecord:
     sc_pricing: Optional[str] = None
     # Wycena efektu baterii: 'hourly' | 'monthly_rate' | 'manual' | None (stare rekordy lub brak wartości).
     battery_pricing: Optional[str] = None
+    # Składniki korzyści z baterii (sc_pricing.battery_parts); NIE wchodzą do oszczędności ani ROI.
+    battery_discharge_value_pln: Optional[float] = None
+    battery_grid_charge_pln: Optional[float] = None
+    battery_pv_charge_kwh: Optional[float] = None
 
     def key(self) -> tuple[int, int]:
         return (self.year, self.month)
@@ -84,3 +88,14 @@ class MonthlyRecord:
     def from_dict(cls, d: dict) -> MonthlyRecord:
         known = {f for f in cls.__dataclass_fields__}
         return cls(**{k: v for k, v in d.items() if k in known})
+
+
+BATTERY_PARTS_FIELDS = ('battery_discharge_value_pln', 'battery_grid_charge_pln', 'battery_pv_charge_kwh')
+
+
+def battery_benefit(r: MonthlyRecord) -> Optional[float]:
+    """Korzyść z baterii względem sprzedaży zmagazynowanej nadwyżki po RCEm; None gdy brak danych."""
+    value, grid, pv_kwh = (getattr(r, f) for f in BATTERY_PARTS_FIELDS)
+    if None in (value, grid, pv_kwh, r.feedin_price_pln_kwh):
+        return None
+    return round(value - grid - pv_kwh * r.feedin_price_pln_kwh, 2)

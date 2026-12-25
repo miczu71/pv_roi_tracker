@@ -1,7 +1,8 @@
 """zone_priced_self_consumption: autokonsumpcja PV wyceniana godzina po godzinie ceną strefy."""
 import pytest
 
-from pv_roi_tracker.sc_pricing import battery_effect, zone_priced_self_consumption
+from pv_roi_tracker.models import MonthlyRecord, battery_benefit
+from pv_roi_tracker.sc_pricing import battery_effect, battery_parts, zone_priced_self_consumption
 
 
 def _price_map(prices):
@@ -150,3 +151,34 @@ def test_battery_effect_ignores_battery_export_to_grid():
     # rozładowanie oddane do sieci to przychód ze sprzedaży, nie oszczędność
     roles = {_C: 0.0, _E: 0.0}, {_C: 0.0, _E: 3.0}, {_C: 0.0}, {_E: 3.0}
     assert battery_effect(*roles, lambda h: 1.0) == 0.0
+
+
+# ── battery_parts / battery_benefit: korzyść względem sprzedaży nadwyżki ────
+
+def test_battery_parts_pv_charge_counted_before_grid():
+    price_at, _ = _price_map({_C: 0.5, _E: 1.0})
+    # nadwyżka PV 4 kWh w godzinie ładowania 10 kWh -> 4 z PV, 6 z sieci
+    value, grid, pv = battery_parts({_C: 5.0, _E: 0.0}, {_C: 1.0, _E: 0.0},
+                                    {_C: 10.0}, {_E: 9.0}, price_at)
+    assert (value, grid, pv) == (9.0, 3.0, 4.0)
+
+
+def test_battery_parts_none_on_missing_role_or_price():
+    price_at, _ = _price_map({_C: 0.5})
+    assert battery_parts({_C: 1.0}, {_C: 0.0}, {}, {_E: 1.0}, price_at) is None
+    assert battery_parts({_C: 0.0}, {_C: 0.0}, {_C: 1.0}, {_E: 1.0}, price_at) is None
+
+
+def test_battery_benefit_subtracts_forgone_export_revenue():
+    rec = MonthlyRecord(2026, 6, battery_discharge_value_pln=100.0, battery_grid_charge_pln=5.0,
+                        battery_pv_charge_kwh=150.0, feedin_price_pln_kwh=0.3)
+    assert battery_benefit(rec) == 50.0
+
+
+@pytest.mark.parametrize('missing', ['battery_discharge_value_pln', 'battery_grid_charge_pln',
+                                     'battery_pv_charge_kwh', 'feedin_price_pln_kwh'])
+def test_battery_benefit_none_without_any_input(missing):
+    fields = dict(battery_discharge_value_pln=100.0, battery_grid_charge_pln=5.0,
+                  battery_pv_charge_kwh=150.0, feedin_price_pln_kwh=0.3)
+    fields[missing] = None
+    assert battery_benefit(MonthlyRecord(2026, 6, **fields)) is None

@@ -18,7 +18,7 @@ from flask import Flask, Response, jsonify, request
 
 from . import __version__
 from .invoice_parser import _G13_ZONE_FIELDS
-from .models import MonthlyRecord
+from .models import battery_benefit, MonthlyRecord
 from .tariff_invoice_check import G13_ZONES
 from .tariff_zones import THREE_ZONE_TARIFFS
 from .roi import RoiResult, _msav, bill_comparison as _bill_comparison, month_bills as _month_bills, underperformance_analysis as _underperformance_analysis
@@ -521,6 +521,7 @@ def api_data():
             'self_savings': r.self_consumed_savings_pln,
             'feedin_revenue': r.feedin_revenue_pln,
             'battery_arbitrage_savings': r.battery_arbitrage_savings_pln,
+            'battery_benefit': battery_benefit(r),
             'month_savings': round(month_savings, 2),
             'cumulative_return': round(cumulative, 2),
             'roi_pct': round(cumulative / result.gross_investment * 100, 2),
@@ -585,10 +586,16 @@ def api_data():
         except Exception:
             pass
 
+    benefits = [x['battery_benefit'] for x in records_out if x['battery_benefit'] is not None]
+    benefits_12m = [x['battery_benefit'] for x in records_out[-12:] if x['battery_benefit'] is not None]
+
     return jsonify({
         'status': 'ok',
         'updated_at': updated_at,
         'summary': {
+            'battery_benefit': round(sum(benefits), 2) if benefits else None,
+            'battery_benefit_months': len(benefits),
+            'battery_benefit_12m': round(sum(benefits_12m), 2) if benefits_12m else None,
             'roi_pct': result.roi_pct,
             'total_savings': result.total_savings,
             'total_return': result.total_return,

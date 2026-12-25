@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.2.0 — 2026-12-25
+
+- Nowy wskaźnik „Korzyść z baterii” (kafel, kolumna w tabeli miesięcznej, wykres): ile bateria dała względem sprzedaży zmagazynowanej nadwyżki po RCEm. Nie wchodzi do oszczędności ani ROI.
+- Czytelniejszy opis „Efektu baterii”: ujemna wartość nie oznacza, że bateria przynosi stratę.
+- Aby uzupełnić historię: Ustawienia → „Przeliczenie historii”.
+
 ## [1.1.0] — 2026-12-25
 
 ### Zmienione

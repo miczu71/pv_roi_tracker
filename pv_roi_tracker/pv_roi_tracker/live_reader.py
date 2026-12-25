@@ -16,8 +16,8 @@ from zoneinfo import ZoneInfo
 import requests
 import websocket as _ws
 
-from .models import MonthlyRecord, scale_zones
-from .sc_pricing import battery_effect, zone_priced_self_consumption
+from .models import BATTERY_PARTS_FIELDS, MonthlyRecord, scale_zones
+from .sc_pricing import battery_parts, battery_effect, zone_priced_self_consumption
 
 logger = logging.getLogger(__name__)
 
@@ -421,16 +421,18 @@ def get_hourly_roles(sources: dict, year: int, month: int) -> tuple:
 def _zone_priced_sc(year: int, month: int, sources: dict, price_at) -> tuple:
     """(PLN autokonsumpcji, tag, PLN efektu baterii) z wyceny godzina po godzinie.
 
-    Bez price_at (None, None, None). Autokonsumpcja: (None, 'monthly_avg') gdy brak danych
+    Czwarty element: składniki korzyści z baterii (battery_parts) albo None.
+    Bez price_at (None, None, None, None). Autokonsumpcja: (None, 'monthly_avg') gdy brak danych
     godzinowych lub ceny, inaczej (PLN, 'hourly_zone'). Efekt baterii: None, patrz battery_effect."""
     if price_at is None:
-        return None, None, None
+        return None, None, None, None
     produced_h, exported_h, charge_h, discharge_h = get_hourly_roles(sources, year, month)
     battery = battery_effect(produced_h, exported_h, charge_h, discharge_h, price_at)
+    parts = battery_parts(produced_h, exported_h, charge_h, discharge_h, price_at)
     res = zone_priced_self_consumption(produced_h, exported_h, price_at)
     if res is None:
-        return None, 'monthly_avg', battery
-    return res[1], 'hourly_zone', battery
+        return None, 'monthly_avg', battery, parts
+    return res[1], 'hourly_zone', battery, parts
 
 
 def _daily_counter_hourly_deltas(rows: list) -> dict:
@@ -795,6 +797,7 @@ def _build_record(
     sc_savings_pln: Optional[float] = None,
     sc_pricing: Optional[str] = None,
     battery_savings_pln: Optional[float] = None,
+    parts: Optional[tuple] = None,
 ) -> MonthlyRecord:
     """
     Build a MonthlyRecord from raw kWh readings.
@@ -921,6 +924,7 @@ def _build_record(
         feedin_revenue_pln=feedin_revenue_pln,
         specific_yield=specific_yield,
         battery_arbitrage_savings_pln=round(arbitrage, 2) if arbitrage is not None else None,
+        **(dict(zip(BATTERY_PARTS_FIELDS, parts)) if parts else {}),
         rcem_status='confirmed' if rcem_price is not None else 'pending',
         projected_month_kwh=projected_month_kwh,
         projected_month_savings_pln=projected_month_savings_pln,
@@ -986,7 +990,7 @@ def read_month_from_statistics(
         'read_month_from_statistics %s: produced=%.1f exported=%s importowano=%s',
         month_key, produced, exported, imported,
     )
-    sc_pln, sc_tag, battery_pln = _zone_priced_sc(year, month, sources, price_at)
+    sc_pln, sc_tag, battery_pln, parts = _zone_priced_sc(year, month, sources, price_at)
     return _build_record(
         year, month, produced, exported,
         _sum_role_month(vals, _ZONE_PEAK_METERS), _sum_role_month(vals, _ZONE_OFFPEAK_METERS),
@@ -1000,6 +1004,7 @@ def read_month_from_statistics(
         cross_family_produced_kwh=vals.get(_TEMPLATE_PRODUCED_METER),
         sc_savings_pln=sc_pln, sc_pricing=sc_tag,
         battery_savings_pln=battery_pln,
+        parts=parts,
     )
 
 
@@ -1109,7 +1114,7 @@ def read_current_month(
         if spk is not None:
             projected_month_savings_pln = round(projected_month_kwh * spk, 2)
 
-    sc_pln, sc_tag, battery_pln = _zone_priced_sc(year, month, sources, price_at)
+    sc_pln, sc_tag, battery_pln, parts = _zone_priced_sc(year, month, sources, price_at)
     return _build_record(year, month, produced, exported, peak, offpeak,
                          arb_kwh, rcem_price, projected_month_kwh, projected_month_savings_pln,
                          peak_gross=peak_gross, offpeak_gross=offpeak_gross,
@@ -1120,4 +1125,4 @@ def read_current_month(
                          source='live',
                          cross_family_produced_kwh=vals.get(_TEMPLATE_PRODUCED_METER),
                          sc_savings_pln=sc_pln, sc_pricing=sc_tag,
-                         battery_savings_pln=battery_pln)
+                         battery_savings_pln=battery_pln, parts=parts)

@@ -54,6 +54,36 @@ def _incomplete_role(roles: dict) -> Optional[str]:
     return None
 
 
+def battery_parts(
+    produced_h: dict,
+    exported_h: dict,
+    charge_h: dict,
+    discharge_h: dict,
+    price_at: Callable[[str], Optional[float]],
+) -> Optional[tuple]:
+    """(PLN wartość rozładowania, PLN doładowanie z sieci, kWh ładowania z PV) albo None
+    w tych samych sytuacjach co battery_effect. W godzinie z ładowaniem mieszanym najpierw
+    liczone jest PV: min(ładowanie, max(0, produkcja − eksport)). Składniki battery_benefit."""
+    if _incomplete_role({'produkcja': produced_h, 'eksport': exported_h,
+                         'ładowanie': charge_h, 'rozładowanie': discharge_h}):
+        return None
+    value = grid = pv_kwh = 0.0
+    for hour in sorted(set(charge_h) | set(discharge_h)):
+        charge = charge_h.get(hour, 0.0)
+        from_pv = min(charge, max(0.0, produced_h.get(hour, 0.0) - exported_h.get(hour, 0.0)))
+        from_grid = charge - from_pv
+        discharge = discharge_h.get(hour, 0.0)
+        pv_kwh += from_pv
+        if discharge <= 1e-9 and from_grid <= 1e-9:
+            continue
+        price = price_at(hour)
+        if price is None:
+            return None
+        value += discharge * price
+        grid += from_grid * price
+    return round(value, 2), round(grid, 2), round(pv_kwh, 3)
+
+
 def battery_effect(
     produced_h: dict,
     exported_h: dict,

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
-from .models import MonthlyRecord, scale_zones
+from .models import BATTERY_PARTS_FIELDS, MonthlyRecord, scale_zones
 
 logger = logging.getLogger(__name__)
 
@@ -226,6 +226,9 @@ def replace_month(record: MonthlyRecord, path: Path = DEFAULT_PATH,
                     new_dict[pln_field], new_dict[tag_field] = m.get(pln_field), m[tag_field]
                     logger.warning('replace_month: %d-%02d — %s zostaje z poprzedniego zapisu (%s)',
                                    record.year, record.month, pln_field, m[tag_field])
+            for part in BATTERY_PARTS_FIELDS:
+                if new_dict.get(part) is None and m.get(part) is not None:
+                    new_dict[part] = m[part]
             months[i] = new_dict
             _save_document(doc, path)
             logger.info('replace_month: nadpisano %d-%02d w historic.json', record.year, record.month)
