@@ -283,6 +283,8 @@ def patch_month_field(
         raise ValueError(f"Field '{field}' is not patchable")
     def _apply(m: dict) -> None:
         m[field] = value
+        if field == 'battery_arbitrage_savings_pln':
+            m['battery_pricing'] = None  # ręczna wartość nie pochodzi z żadnej wyceny
         # Ręczna korekta zakupu unieważnia podział na strefy (UI wraca do szczyt/poza).
         if field in ('purchased_kwh', 'purchased_kwh_peak', 'purchased_kwh_offpeak'):
             m['purchased_kwh_zones'] = None

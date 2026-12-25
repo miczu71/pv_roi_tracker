@@ -92,7 +92,7 @@
           </div>
           <div class="charts" style="margin-bottom:12px">
             <div class="chart-wrap">
-              <h3>Arbitraż baterii (zl/mies.)</h3>
+              <h3>Efekt baterii (zl/mies.)</h3>
               <canvas id="arbitrageChart"></canvas>
             </div>
             <div class="chart-wrap">
@@ -599,6 +599,18 @@
               <button onclick="saveBatteryConfig()">Zapisz i przelicz</button>
               <span id="batMsg"></span>
             </div>
+          </div>
+        </section>
+        <section class="set-sec" aria-labelledby="setH6">
+          <h2 id="setH6" class="set-h">Przeliczenie historii</h2>
+          <div class="override-wrap">
+            <h3>Autokonsumpcja i efekt baterii według cen godzinowych</h3>
+            <div class="override-form" style="align-items:center;gap:12px">
+              <button type="button" id="scRepriceSim" onclick="simulateScReprice()">Symuluj przeliczenie</button>
+              <button type="button" id="scRepriceApply" onclick="applyScReprice()" disabled>Zapisz</button>
+              <span id="scRepriceMsg" role="status"></span>
+            </div>
+            <div id="scRepriceResult" style="overflow-x:auto;margin-top:10px"></div>
           </div>
         </section>
         <section class="set-sec" aria-labelledby="setH4">

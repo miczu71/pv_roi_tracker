@@ -1,5 +1,7 @@
 """zone_priced_self_consumption: autokonsumpcja PV wyceniana godzina po godzinie ceną strefy."""
-from pv_roi_tracker.sc_pricing import zone_priced_self_consumption
+import pytest
+
+from pv_roi_tracker.sc_pricing import battery_effect, zone_priced_self_consumption
 
 
 def _price_map(prices):
@@ -72,3 +74,57 @@ def test_hours_without_self_consumption_do_not_call_price_at():
     price_at, calls = _price_map({})
     assert zone_priced_self_consumption(produced, exported, price_at) == (0.0, 0.0)
     assert calls == []
+
+
+# ── battery_effect: efekt baterii godzina po godzinie ────────────────────────
+
+_C, _E = '2026-07-01T03', '2026-07-01T18'  # tania / droga godzina
+
+
+def test_battery_cheap_charge_expensive_discharge_gain_reduced_by_losses():
+    price_at, _ = _price_map({_C: 0.5, _E: 1.0})
+    zero = {_C: 0.0, _E: 0.0}
+    res = battery_effect(zero, zero, {_C: 10.0}, {_E: 9.0}, price_at)
+    assert res == pytest.approx(9.0 * 1.0 - 10.0 * 0.5)
+
+
+def test_battery_pv_charge_same_price_discharge_is_negative_loss():
+    price_at, _ = _price_map({_C: 1.0, _E: 1.0})
+    res = battery_effect({_C: 10.0}, {_C: 0.0}, {_C: 10.0}, {_E: 9.0}, price_at)
+    assert res == pytest.approx(-1.0)
+
+
+def test_self_consumption_plus_battery_equals_house_minus_import():
+    prices = {_C: 0.5, '2026-07-01T12': 0.8, _E: 1.2}
+    produced = {_C: 0.0, '2026-07-01T12': 6.0, _E: 1.0}
+    exported = {_C: 0.0, '2026-07-01T12': 2.0, _E: 0.0}
+    charge = {_C: 3.0, '2026-07-01T12': 2.5}
+    discharge = {_E: 4.0}
+    house = {_C: 1.0, '2026-07-01T12': 2.0, _E: 6.0}
+    imported = {h: house[h] - (produced[h] - exported[h] + discharge.get(h, 0.0) - charge.get(h, 0.0))
+                for h in prices}
+    price_at, _ = _price_map(prices)
+    sc = zone_priced_self_consumption(produced, exported, price_at)[1]
+    effect = battery_effect(produced, exported, charge, discharge, price_at)
+    expected = sum((house[h] - imported[h]) * prices[h] for h in prices)
+    assert sc + effect == pytest.approx(expected, abs=0.01)
+
+
+@pytest.mark.parametrize('empty_role', [0, 1, 2, 3])
+def test_battery_none_when_any_role_empty(empty_role):
+    roles = [{_C: 1.0}, {_C: 0.0}, {_C: 1.0}, {_E: 1.0}]
+    roles[empty_role] = {}
+    price_at, _ = _price_map({_C: 0.5, _E: 1.0})
+    assert battery_effect(*roles, price_at) is None
+
+
+def test_battery_none_when_price_missing_for_nonzero_hour():
+    price_at, _ = _price_map({_C: 0.5})
+    assert battery_effect({_C: 0.0}, {_C: 0.0}, {_C: 1.0}, {_E: 1.0}, price_at) is None
+
+
+def test_battery_zero_balance_hour_needs_no_price():
+    price_at, calls = _price_map({_E: 1.0})
+    res = battery_effect({_C: 2.0}, {_C: 0.0}, {_C: 0.0}, {_E: 1.0}, price_at)
+    assert res == 1.0
+    assert calls == [_E]

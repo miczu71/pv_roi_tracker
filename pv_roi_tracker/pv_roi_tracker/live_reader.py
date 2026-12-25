@@ -17,7 +17,7 @@ import requests
 import websocket as _ws
 
 from .models import MonthlyRecord, scale_zones
-from .sc_pricing import zone_priced_self_consumption
+from .sc_pricing import battery_effect, zone_priced_self_consumption
 
 logger = logging.getLogger(__name__)
 
@@ -405,21 +405,25 @@ def get_hourly_role_kwh(entity_ids: list, year: int, month: int) -> dict:
         return {}
 
 
-def get_hourly_solar_export(sources: dict, year: int, month: int) -> tuple:
-    """(produkcja, eksport) godzinowo dla miesiąca."""
-    return (get_hourly_role_kwh(sources['solar'], year, month),
-            get_hourly_role_kwh(sources['grid_export'], year, month))
+def get_hourly_roles(sources: dict, year: int, month: int) -> tuple:
+    """(produkcja, eksport, ładowanie, rozładowanie) godzinowo dla miesiąca."""
+    return tuple(get_hourly_role_kwh(sources.get(role) or [], year, month)
+                 for role in ('solar', 'grid_export', 'battery_charge', 'battery_discharge'))
 
 
 def _zone_priced_sc(year: int, month: int, sources: dict, price_at) -> tuple:
-    """(PLN, tag) autokonsumpcji wycenionej godzina po godzinie; (None, None) bez price_at,
-    (None, 'monthly_avg') gdy brak danych godzinowych lub ceny, inaczej (PLN, 'hourly_zone')."""
+    """(PLN autokonsumpcji, tag, PLN efektu baterii) z wyceny godzina po godzinie.
+
+    Bez price_at (None, None, None). Autokonsumpcja: (None, 'monthly_avg') gdy brak danych
+    godzinowych lub ceny, inaczej (PLN, 'hourly_zone'). Efekt baterii: None, patrz battery_effect."""
     if price_at is None:
-        return None, None
-    res = zone_priced_self_consumption(*get_hourly_solar_export(sources, year, month), price_at)
+        return None, None, None
+    produced_h, exported_h, charge_h, discharge_h = get_hourly_roles(sources, year, month)
+    battery = battery_effect(produced_h, exported_h, charge_h, discharge_h, price_at)
+    res = zone_priced_self_consumption(produced_h, exported_h, price_at)
     if res is None:
-        return None, 'monthly_avg'
-    return res[1], 'hourly_zone'
+        return None, 'monthly_avg', battery
+    return res[1], 'hourly_zone', battery
 
 
 def _daily_counter_hourly_deltas(rows: list) -> dict:
@@ -780,6 +784,7 @@ def _build_record(
     zone_prices: Optional[dict] = None,
     sc_savings_pln: Optional[float] = None,
     sc_pricing: Optional[str] = None,
+    battery_savings_pln: Optional[float] = None,
 ) -> MonthlyRecord:
     """
     Build a MonthlyRecord from raw kWh readings.
@@ -819,16 +824,23 @@ def _build_record(
       sc_savings_pln: autokonsumpcja wyceniona godzinowo ceną strefy (sc_pricing.py);
                   None → dotychczasowa wycena self_consumed_kwh × średnia cena zakupu.
       sc_pricing:   sposób wyceny autokonsumpcji ('hourly_zone' | 'monthly_avg' | None).
+      battery_savings_pln: efekt baterii wyceniony godzinowo (sc_pricing.battery_effect);
+                  None → arb_kwh × stawka miesiąca (albo stan encji), battery_pricing='monthly_rate'.
     """
     peak_px    = peak_gross    if peak_gross    is not None else _TARIFF_PEAK_PRICE
     offpeak_px = offpeak_gross if offpeak_gross is not None else _TARIFF_OFFPEAK_PRICE
 
-    # Arbitraż baterii: kWh z sieci w dolinie × (peak_rate × eff − offpeak_rate)
-    if arb_kwh is not None:
-        arb_rate = peak_px * _BATTERY_RT_EFF - offpeak_px
-        arbitrage: Optional[float] = arb_kwh * arb_rate
+    # Efekt baterii: godzinowy, a bez niego kWh z sieci w dolinie × (peak_rate × eff − offpeak_rate)
+    battery_pricing: Optional[str] = 'monthly_rate'
+    if battery_savings_pln is not None:
+        arbitrage: Optional[float] = battery_savings_pln
+        battery_pricing = 'hourly'
+    elif arb_kwh is not None:
+        arbitrage = arb_kwh * (peak_px * _BATTERY_RT_EFF - offpeak_px)
     else:
         arbitrage = _get_state('sensor.battery_arbitrage_savings_monthly')
+    if arbitrage is None:
+        battery_pricing = None
 
     # Cena zakupu: ważona z taryf szczyt/dolina (surowe odczyty stref —
     # niezależnie od tego, czy purchased_kwh_peak/offpeak poniżej są
@@ -908,6 +920,7 @@ def _build_record(
         source=source,
         cross_family_produced_kwh=cross_family_produced_kwh,
         sc_pricing=sc_pricing,
+        battery_pricing=battery_pricing,
     )
     from . import balance as _balance
     record.balance_residual_kwh = _balance.residual_kwh(record)
@@ -963,7 +976,7 @@ def read_month_from_statistics(
         'read_month_from_statistics %s: produced=%.1f exported=%s importowano=%s',
         month_key, produced, exported, imported,
     )
-    sc_pln, sc_tag = _zone_priced_sc(year, month, sources, price_at)
+    sc_pln, sc_tag, battery_pln = _zone_priced_sc(year, month, sources, price_at)
     return _build_record(
         year, month, produced, exported,
         _sum_role_month(vals, _ZONE_PEAK_METERS), _sum_role_month(vals, _ZONE_OFFPEAK_METERS),
@@ -976,6 +989,7 @@ def read_month_from_statistics(
         source='lts',
         cross_family_produced_kwh=vals.get(_TEMPLATE_PRODUCED_METER),
         sc_savings_pln=sc_pln, sc_pricing=sc_tag,
+        battery_savings_pln=battery_pln,
     )
 
 
@@ -1085,7 +1099,7 @@ def read_current_month(
         if spk is not None:
             projected_month_savings_pln = round(projected_month_kwh * spk, 2)
 
-    sc_pln, sc_tag = _zone_priced_sc(year, month, sources, price_at)
+    sc_pln, sc_tag, battery_pln = _zone_priced_sc(year, month, sources, price_at)
     return _build_record(year, month, produced, exported, peak, offpeak,
                          arb_kwh, rcem_price, projected_month_kwh, projected_month_savings_pln,
                          peak_gross=peak_gross, offpeak_gross=offpeak_gross,
@@ -1095,4 +1109,5 @@ def read_current_month(
                          battery_discharge_kwh=battery_discharge_kwh,
                          source='live',
                          cross_family_produced_kwh=vals.get(_TEMPLATE_PRODUCED_METER),
-                         sc_savings_pln=sc_pln, sc_pricing=sc_tag)
+                         sc_savings_pln=sc_pln, sc_pricing=sc_tag,
+                         battery_savings_pln=battery_pln)

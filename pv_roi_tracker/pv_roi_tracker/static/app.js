@@ -169,13 +169,13 @@ function renderCards(s) {
   const cards = [
     { lbl: 'ROI',               val: pct(roi),                    cls: roi >= 100 ? 'c-green' : 'c-blue' },
     { lbl: 'Laczny zwrot',      val: pln(s.total_return),         sub: 'subsydium ' + pln(s.subsidy) + ' + oszcz. ' + pln(s.total_savings) },
-    { lbl: 'Oszczednosci',      val: pln(s.total_savings),        sub: 'autokons. ' + pln(s.self_consumption_savings) + ' / sprzedaz ' + pln(s.feedin_revenue) + (s.battery_arbitrage_savings > 0 ? ' / arbitraz ' + pln(s.battery_arbitrage_savings) : '') },
+    { lbl: 'Oszczednosci',      val: pln(s.total_savings),        sub: 'autokons. ' + pln(s.self_consumption_savings) + ' / sprzedaz ' + pln(s.feedin_revenue) + ((s.battery_arbitrage_savings || 0) !== 0 ? ' / efekt baterii ' + pln(s.battery_arbitrage_savings) : '') },
     { lbl: 'Pozostalo',         val: pln(s.remaining_to_recover), sub: 'inwestycja brutto ' + pln(s.gross_investment) },
     { lbl: 'Srednia mies.',     val: pln(s.monthly_avg_savings),  sub: 'ost. ' + s.avg_window + ' mies.' },
     { lbl: 'Splata', val: s.payback_date || '—', sub: (s.years_to_payback != null ? 'za ' + num(s.years_to_payback, 1) + ' lat' : '') + (s.payback_date_p10 && s.payback_date_p90 ? '  •  P10: ' + s.payback_date_p10.slice(0,7) + '  P90: ' + s.payback_date_p90.slice(0,7) : '') },
     { lbl: 'Produkcja lacznie', val: kwh(s.total_produced_kwh),   sub: 'uzysk ' + num(s.specific_yield, 0) + ' kWh/kWp' },
-    s.battery_arbitrage_savings > 0 ? { lbl: 'Arbitraż baterii', val: pln(s.battery_arbitrage_savings, 2), sub: 'łącznie z sieci w taniej taryfie', cls: 'c-green' } : null,
-    s.battery_arbitrage_savings > 0 && s.total_savings > 0 ? { lbl: 'Udział arbitrażu', val: pct(s.battery_arbitrage_savings / s.total_savings * 100), sub: 'bateria w łącznych oszczędnościach', cls: 'c-green' } : null,
+    (s.battery_arbitrage_savings || 0) !== 0 ? { lbl: 'Efekt baterii', val: pln(s.battery_arbitrage_savings, 2), sub: 'ładowanie i rozładowanie wg cen (ujemny = straty)', cls: s.battery_arbitrage_savings > 0 ? 'c-green' : '' } : null,
+    (s.battery_arbitrage_savings || 0) !== 0 && s.total_savings > 0 ? { lbl: 'Udział baterii', val: pct(s.battery_arbitrage_savings / s.total_savings * 100), sub: 'bateria w łącznych oszczędnościach', cls: s.battery_arbitrage_savings > 0 ? 'c-green' : '' } : null,
     s.best_month  ? { lbl: 'Najlepszy miesiac',  val: pln(s.best_month.savings),  sub: s.best_month.label,  cls: 'c-green' } : null,
     s.worst_month ? { lbl: 'Najslabszy miesiac', val: pln(s.worst_month.savings), sub: s.worst_month.label } : null,
     s.solcast_projected_kwh != null ? { lbl: 'Prognoza produkcji', val: kwh(s.solcast_projected_kwh), sub: 'produkcja + Solcast 7 dni' } : null,
@@ -219,7 +219,7 @@ function renderCards(s) {
 
 /* -- Bar chart (monthly breakdown) -- */
 function renderBarChart(records) {
-  const nonEmpty = records.filter(r => (r.self_savings || 0) + (r.feedin_revenue || 0) + (r.battery_arbitrage_savings || 0) > 0);
+  const nonEmpty = records.filter(r => (r.self_savings || 0) + (r.feedin_revenue || 0) + (r.battery_arbitrage_savings || 0) !== 0);
   const recent   = nonEmpty.slice(-24);
   const labels   = recent.map(r => r.month_label);
   const autokons = recent.map(r => r.self_savings              || 0);
@@ -235,7 +235,7 @@ function renderBarChart(records) {
       datasets: [
         { label: 'Autokonsumpcja', data: autokons, backgroundColor: 'rgba(37,99,235,0.75)',  borderColor: '#2563eb', borderWidth: 1, stack: 'savings' },
         { label: 'Sprzedaz',       data: sprzedaz, backgroundColor: 'rgba(22,163,74,0.75)',  borderColor: '#16a34a', borderWidth: 1, stack: 'savings' },
-        { label: 'Arbitraz bat.',  data: arbitraz, backgroundColor: 'rgba(234,179,8,0.80)',  borderColor: '#ca8a04', borderWidth: 1, stack: 'savings' },
+        { label: 'Efekt baterii',  data: arbitraz, backgroundColor: 'rgba(234,179,8,0.80)',  borderColor: '#ca8a04', borderWidth: 1, stack: 'savings' },
       ],
     },
     options: {
@@ -358,7 +358,7 @@ function renderProdChart(records) {
   });
 }
 
-/* -- Battery arbitrage chart -- */
+/* -- Battery effect chart -- */
 function renderArbitrageChart(records) {
   const recent = records.filter(r => r.battery_arbitrage_savings != null).slice(-24);
   const labels = recent.map(r => r.month_label);
@@ -369,14 +369,16 @@ function renderArbitrageChart(records) {
     type: 'bar',
     data: {
       labels,
-      datasets: [{ label: 'Arbitraż baterii (zl)', data: values, backgroundColor: 'rgba(22,163,74,0.75)', borderColor: '#16a34a', borderWidth: 1 }],
+      datasets: [{ label: 'Efekt baterii (zl)', data: values,
+        backgroundColor: values.map(v => v >= 0 ? 'rgba(22,163,74,0.75)' : 'rgba(220,38,38,0.75)'),
+        borderColor: values.map(v => v >= 0 ? '#16a34a' : '#dc2626'), borderWidth: 1 }],
     },
     options: {
       responsive: true, maintainAspectRatio: false,
       interaction: { mode: 'index', intersect: false },
       plugins: {
         legend: { display: false },
-        tooltip: { callbacks: { label: c => 'Arbitraż: ' + Number(c.raw).toLocaleString('pl-PL', {minimumFractionDigits: 2}) + ' zl' } }
+        tooltip: { callbacks: { label: c => 'Efekt baterii: ' + Number(c.raw).toLocaleString('pl-PL', {minimumFractionDigits: 2}) + ' zl' } }
       },
       scales: {
         x: { ticks: { maxTicksLimit: 24, font: { size: 9 }, maxRotation: 45 } },
@@ -868,7 +870,7 @@ function renderHistTable(records, monthClosed, invoices) {
     '<th title="PLN/kWh RCEm">RCEm</th>' +
     '<th title="PLN oszczednosci autokonsumpcji">Oszcz. autokons.</th>' +
     '<th title="PLN przychod ze sprzedazy">Przych. sprzedazy</th>' +
-    '<th title="PLN arbitraz baterii (ladowanie z sieci w taniej taryfie)">Arbitraż bat.</th>' +
+    '<th title="PLN efekt baterii: ladowanie i rozladowanie wg cen (ujemny = straty)">Efekt baterii</th>' +
     '<th title="PLN lacznie w miesiacu">Łącznie mies.</th>' +
     '<th title="PLN kumulatywnie">Kumulatywnie</th>' +
     '<th>ROI</th>' +
@@ -1141,7 +1143,7 @@ function renderYearsTable(records, systemKwp) {
   }
 
   const years = Object.keys(yearMap).sort();
-  const hasArbitrage = years.some(y => yearMap[y].arbitrage > 0);
+  const hasArbitrage = years.some(y => yearMap[y].arbitrage !== 0);
 
   const fullYears = years.filter(y => yearMap[y].months === 12);
   let bestY = null, worstY = null;
@@ -1182,7 +1184,7 @@ function renderYearsTable(records, systemKwp) {
     '<th>Autarkia %</th>' +
     '<th>Oszcz. autokons.</th>' +
     '<th>Przych. sprzedazy</th>' +
-    (hasArbitrage ? '<th>Arbitraz bat.</th>' : '') +
+    (hasArbitrage ? '<th>Efekt baterii</th>' : '') +
     '<th>Lacznie oszcz.</th>' +
     '<th>Sr. cena zakupu</th>' +
     '<th>Sr. RCEm</th>' +
@@ -1213,7 +1215,7 @@ function renderYearsTable(records, systemKwp) {
       '<td>' + suff + '</td>' +
       '<td>' + pln(t.self_sav, 0) + '</td>' +
       '<td>' + pln(t.feedin, 0) + '</td>' +
-      (hasArbitrage ? '<td>' + (t.arbitrage > 0 ? pln(t.arbitrage, 0) : '—') + '</td>' : '') +
+      (hasArbitrage ? '<td>' + (t.arbitrage !== 0 ? pln(t.arbitrage, 0) : '—') + '</td>' : '') +
       '<td><strong>' + pln(total, 0) + '</strong></td>' +
       '<td style="color:var(--muted)">' + avgBuy + '</td>' +
       '<td style="color:var(--muted)">' + avgRcem + '</td>' +
@@ -1332,7 +1334,7 @@ function renderRceTab(rc) {
 
 const _YOY_EFFECT_LABELS = {
   production: 'Produkcja (pogoda)', self_consumption: 'Autokonsumpcja',
-  buy_price: 'Cena zakupu', feedin_price: 'Cena RCEm', arbitrage: 'Arbitraż baterii',
+  buy_price: 'Cena zakupu', feedin_price: 'Cena RCEm', arbitrage: 'Efekt baterii',
 };
 const _YOY_EFFECT_ORDER = ['production', 'self_consumption', 'buy_price', 'feedin_price', 'arbitrage'];
 const _YOY_METHOD_LABELS = { estimate: 'Szacunek RCE', prior_year: 'RCEm rok temu' };
@@ -1565,7 +1567,7 @@ function renderFanChart(records, predictions, gross, netInvestment) {
 function renderCpiRealChart(records) {
   const ctx = document.getElementById('cpiRealChart');
   if (!ctx) return;
-  const withSav = records.filter(r => (r.month_savings || 0) > 0);
+  const withSav = records.filter(r => (r.month_savings || 0) !== 0);
   const labels = withSav.map(r => r.month_label);
   let cumN = 0, cumR = 0;
   const nominal = withSav.map(r => { cumN += r.month_savings || 0; return Math.round(cumN); });
@@ -1688,11 +1690,11 @@ function renderDegradChart(deg) {
   });
 }
 
-/* Waterfall miesięczny: autokonsumpcja → sprzedaż → arbitraż → opłaty stałe → netto */
+/* Waterfall miesięczny: autokonsumpcja → sprzedaż → efekt baterii → opłaty stałe → netto */
 function _populateWaterfallSelect(records) {
   const sel = document.getElementById('waterfallMonth');
   if (!sel) return;
-  const candidates = records.filter(r => (r.month_savings || 0) > 0).map(r => r.month_key);
+  const candidates = records.filter(r => (r.month_savings || 0) !== 0).map(r => r.month_key);
   const prev = sel.value;
   sel.innerHTML = candidates.slice().reverse().map(k => '<option value="' + k + '">' + k + '</option>').join('');
   if (prev && candidates.includes(prev)) sel.value = prev;
@@ -1711,7 +1713,7 @@ function redrawWaterfall() {
     { lbl: 'Autokonsumpcja', v: auto, col: 'rgba(37,99,235,.8)' },
     { lbl: 'Sprzedaż', v: sell, col: 'rgba(22,163,74,.8)' },
   ];
-  if (arb > 0) steps.push({ lbl: 'Arbitraż bat.', v: arb, col: 'rgba(234,179,8,.85)' });
+  if (arb !== 0) steps.push({ lbl: 'Efekt baterii', v: arb, col: arb > 0 ? 'rgba(234,179,8,.85)' : 'rgba(220,38,38,.75)' });
   if (fixed != null) steps.push({ lbl: 'Opłaty stałe', v: fixed, col: 'rgba(220,38,38,.75)' });
   let run = 0;
   const bars = steps.map(s => { const seg = [run, run + s.v]; run += s.v; return seg; });
@@ -2434,6 +2436,64 @@ async function saveBatteryConfig() {
   } catch (e) {
     msg.className = 'err'; msg.textContent = 'Błąd: ' + e.message;
   }
+}
+
+/* -- Przeliczenie historii cenami godzinowymi (autokonsumpcja i efekt baterii) -- */
+async function _scRepricePost(url) {
+  const r = await fetch(url, { method: 'POST' });
+  let d = null;
+  try { d = await r.json(); } catch (_) { /* odpowiedź bez JSON */ }
+  if (!r.ok || !d || !d.ok) throw new Error((d && d.error) || 'HTTP ' + r.status);
+  return d;
+}
+
+function _scRepriceTable(d) {
+  const rows = d.months.map(m =>
+    '<tr><td>' + _esc(m.ym) + '</td>' +
+    '<td>' + pln(m.old_pln, 2) + '</td><td>' + pln(m.new_pln, 2) + '</td>' +
+    '<td>' + pln(m.old_battery_pln, 2) + '</td><td>' + pln(m.new_battery_pln, 2) + '</td>' +
+    '<td>' + _esc(m.old_battery_pricing || '—') + ' → ' + _esc(m.new_battery_pricing || '—') + '</td>' +
+    '<td>' + pln(m.delta_pln, 2) + '</td></tr>').join('');
+  return '<table><thead><tr><th>Miesiąc</th><th>Autokons. było</th><th>Autokons. będzie</th>' +
+    '<th>Bateria było</th><th>Bateria będzie</th><th>Wycena baterii</th><th>Różnica</th></tr></thead>' +
+    '<tbody>' + rows + '</tbody></table>';
+}
+
+async function simulateScReprice() {
+  const sim = document.getElementById('scRepriceSim');
+  const apply = document.getElementById('scRepriceApply');
+  const msg = document.getElementById('scRepriceMsg');
+  const out = document.getElementById('scRepriceResult');
+  sim.disabled = true; apply.disabled = true;
+  msg.className = ''; msg.textContent = 'Symuluję…'; out.innerHTML = '';
+  try {
+    const d = await _scRepricePost('api/historic/simulate-sc-reprice');
+    out.innerHTML = _scRepriceTable(d);
+    msg.textContent = 'Łączna różnica: ' + pln(d.total_delta_pln, 2) + ' (nic nie zapisano)';
+    apply.disabled = false;
+  } catch (e) {
+    msg.className = 'err'; msg.textContent = 'Błąd: ' + e.message;
+  }
+  sim.disabled = false;
+}
+
+async function applyScReprice() {
+  if (!confirm('Zapisać przeliczoną historię?\nPrzed zapisem powstanie kopia historic.json.')) return;
+  const sim = document.getElementById('scRepriceSim');
+  const apply = document.getElementById('scRepriceApply');
+  const msg = document.getElementById('scRepriceMsg');
+  sim.disabled = true; apply.disabled = true;
+  msg.className = ''; msg.textContent = 'Zapisuję…';
+  try {
+    const d = await _scRepricePost('api/historic/apply-sc-reprice');
+    document.getElementById('scRepriceResult').innerHTML = _scRepriceTable(d);
+    msg.className = 'ok'; msg.textContent = 'Zapisano, różnica: ' + pln(d.total_delta_pln, 2);
+    await loadData();
+  } catch (e) {
+    msg.className = 'err'; msg.textContent = 'Błąd: ' + e.message;
+    apply.disabled = false;
+  }
+  sim.disabled = false;
 }
 
 async function loadData() {
@@ -3549,7 +3609,7 @@ const _DOCS_HTML = `
 <p>Agregacja per rok kalendarzowy z kolumnami rok-do-roku (r/r): produkcja, oszczędności, ROI narastająco.</p>
 <h3>📉 Wykresy</h3>
 <ul>
-<li><strong>Waterfall miesięczny</strong> — składniki oszczędności: autokonsumpcja, odsprzedaż, arbitraż bateryjny</li>
+<li><strong>Waterfall miesięczny</strong> — składniki oszczędności: autokonsumpcja, odsprzedaż, efekt baterii</li>
 <li><strong>Sankey przepływu energii</strong> — bilans produkcja / eksport / autokonsumpcja / zakup z sieci</li>
 <li><strong>Oszczędności nominalne vs realne CPI</strong> — wpływ inflacji na realną wartość oszczędności</li>
 <li><strong>Trend degradacji kWh/kWp</strong> — specyficzny uzysk miesięczny z linią trendu; badge ostrzega, gdy trend spadkowy jest szybszy niż zakładana gwarancja producenta (<code>panel_degradation_pct_year</code>)</li>
@@ -3592,7 +3652,7 @@ const _DOCS_HTML = `
 
 <h2>Wzór ROI</h2>
 <table><thead><tr><th>Składnik</th><th>Formuła</th></tr></thead><tbody>
-<tr><td>Status</td><td><code>dofinansowanie + (autokonsumpcja + odsprzedaż + arbitraż bateryjny)</code></td></tr>
+<tr><td>Status</td><td><code>dofinansowanie + (autokonsumpcja + odsprzedaż + efekt baterii)</code></td></tr>
 <tr><td>ROI %</td><td><code>status / koszt_brutto × 100</code></td></tr>
 <tr><td>Pozostało do spłaty</td><td><code>max(0, koszt_brutto − status)</code></td></tr>
 <tr><td>Miesięcy do spłaty</td><td><code>pozostało / średnie_miesięczne_oszczędności</code></td></tr>
@@ -3612,7 +3672,7 @@ const _DOCS_HTML = `
 <tr><td><code>pv_roi_tracker_total_produced_kwh</code></td><td>Łączna produkcja</td><td>kWh</td></tr>
 <tr><td><code>pv_roi_tracker_total_exported_kwh</code></td><td>Łączny eksport</td><td>kWh</td></tr>
 <tr><td><code>pv_roi_tracker_specific_yield</code></td><td>Uzysk specyficzny (życie instalacji)</td><td>kWh/kWp</td></tr>
-<tr><td><code>pv_roi_tracker_battery_arbitrage_savings</code></td><td>Oszczędności arbitraż bateryjny</td><td>PLN</td></tr>
+<tr><td><code>pv_roi_tracker_battery_arbitrage_savings</code></td><td>Efekt baterii (może być ujemny)</td><td>PLN</td></tr>
 <tr><td><code>pv_roi_tracker_net_profit</code></td><td>Zysk netto (ponad inwestycję)</td><td>PLN</td></tr>
 <tr><td><code>pv_roi_tracker_current_month_savings</code></td><td>Oszczędności bieżącego miesiąca</td><td>PLN</td></tr>
 <tr><td><code>pv_roi_tracker_rcem_scrape_status</code></td><td>Status pobierania RCEm z PSE</td><td>—</td></tr>

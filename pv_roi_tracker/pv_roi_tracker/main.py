@@ -106,6 +106,19 @@ def month_has_data(records, year: int, month: int) -> bool:
                for r in records)
 
 
+def _mtd_current_battery(records, today, fallback: float) -> float:
+    """Efekt baterii bieżącego miesiąca dla porównania r/r do dziś. Rekord bieżący tylko
+    wtedy, gdy on i ten sam miesiąc rok wcześniej są wycenione godzinowo; inaczej
+    `fallback` (wyliczenie ze stawek miesiąca), żeby nie porównywać dwóch metod."""
+    by_year = {r.year: r for r in records if r.month == today.month}
+    cur, prev = by_year.get(today.year), by_year.get(today.year - 1)
+    if (cur is not None and prev is not None
+            and cur.battery_pricing == 'hourly' and prev.battery_pricing == 'hourly'
+            and cur.battery_arbitrage_savings_pln is not None):
+        return cur.battery_arbitrage_savings_pln
+    return fallback
+
+
 def _months_since_commissioning(records, today) -> list:
     """Wszystkie (rok, miesiąc) od najwcześniejszego miesiąca z danymi do
     poprzedniego miesiąca kalendarzowego (włącznie).
@@ -1832,7 +1845,8 @@ def main() -> None:
                         _win_cur.get('peak'), _win_cur.get('offpeak'),
                         _peak_gross_yoy, _offpeak_gross_yoy)
                     _arb_rate_yoy = _peak_gross_yoy * live_reader._BATTERY_RT_EFF - _offpeak_gross_yoy
-                    _arb_cur = (_win_cur.get('arb_kwh') or 0.0) * _arb_rate_yoy
+                    _arb_cur = _mtd_current_battery(
+                        all_records, _today_yoy, (_win_cur.get('arb_kwh') or 0.0) * _arb_rate_yoy)
 
                     _prev_rec_yoy = next((r for r in all_records if r.year == _today_yoy.year - 1
                                           and r.month == _today_yoy.month), None)

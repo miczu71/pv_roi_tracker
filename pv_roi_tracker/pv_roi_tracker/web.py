@@ -1986,7 +1986,7 @@ def historic_apply_rebase():
 
 @app.route('/api/historic/simulate-sc-reprice', methods=['POST'])
 def historic_simulate_sc_reprice():
-    """Dry run: wycena autokonsumpcji ceną strefy godziny dla całej historii (bez zapisu)."""
+    """Dry run: wycena autokonsumpcji i efektu baterii ceną strefy godziny dla całej historii (bez zapisu)."""
     if _simulate_sc_reprice_callback is None:
         return jsonify({'ok': False, 'error': 'not initialized'}), 503
     try:
@@ -1999,7 +1999,7 @@ def historic_simulate_sc_reprice():
 
 @app.route('/api/historic/apply-sc-reprice', methods=['POST'])
 def historic_apply_sc_reprice():
-    """Zapisuje przeliczoną wycenę autokonsumpcji; przed zapisem kopia historic.json.bak-<UTC>."""
+    """Zapisuje przeliczoną wycenę autokonsumpcji i efektu baterii; przed zapisem kopia historic.json.bak-<UTC>."""
     if _apply_sc_reprice_callback is None:
         return jsonify({'ok': False, 'error': 'not initialized'}), 503
     try:

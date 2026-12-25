@@ -1,12 +1,14 @@
-"""Przeliczenie historii: wycena autokonsumpcji ceną strefy taryfy każdej godziny.
+"""Przeliczenie historii: wycena autokonsumpcji i efektu baterii ceną strefy taryfy każdej godziny.
 
 Dwa kroki wzorem rebase.py — nic nie jest zapisane, dopóki nie zawoła się apply():
   simulate() — tylko odczyt; raport różnic per miesiąc + ROI przed/po.
   apply()    — kopia historic.json (*.bak-<UTC>), potem zapis.
 
-Zmienia WYŁĄCZNIE `self_consumed_savings_pln` i `sc_pricing` rekordu. Miesiąc z fakturą
-zachowuje kWh z rekordu (faktura jest ostateczna); godzinowy kształt tylko je rozkłada
-na strefy cenowe.
+Zmienia WYŁĄCZNIE `self_consumed_savings_pln`, `sc_pricing`, `battery_arbitrage_savings_pln`
+i `battery_pricing` rekordu. Miesiąc z fakturą zachowuje kWh z rekordu (faktura jest
+ostateczna); godzinowy kształt tylko je rozkłada na strefy cenowe. Efekt baterii nie jest
+skalowany (faktura nie mówi nic o ładowaniu). Autokonsumpcja i bateria są rozstrzygane
+niezależnie.
 """
 from __future__ import annotations
 
@@ -18,7 +20,7 @@ from typing import Callable, Optional
 from . import historic_store, roi
 from .models import MonthlyRecord
 from .rebase import _roi_headline
-from .sc_pricing import hourly_sc, zone_priced_self_consumption
+from .sc_pricing import battery_effect, hourly_sc, zone_priced_self_consumption
 
 logger = logging.getLogger(__name__)
 
@@ -29,14 +31,13 @@ PriceAt = Callable[[str], Optional[float]]
 def _default_fetch_hourly(year: int, month: int) -> tuple:
     from . import live_reader
     sources = live_reader.get_energy_dashboard_sources()
-    return live_reader.get_hourly_solar_export(sources, year, month)
+    return live_reader.get_hourly_roles(sources, year, month)
 
 
-def _reprice_record(rec: dict, frozen: bool, fetch_hourly: FetchHourly,
+def _reprice_record(rec: dict, frozen: bool, produced_h: dict, exported_h: dict,
                     price_at: PriceAt) -> tuple:
-    """-> (new_pln | None, tag, method, kwh). new_pln None = wartość bez zmian."""
+    """Autokonsumpcja -> (new_pln | None, tag, method, kwh). new_pln None = wartość bez zmian."""
     old_kwh = rec.get('self_consumed_kwh')
-    produced_h, exported_h = fetch_hourly(rec['year'], rec['month'])
     fallback = (None, 'monthly_avg', 'monthly_avg', old_kwh)
     if not produced_h or not exported_h:
         return fallback
@@ -67,11 +68,20 @@ def _reprice_record(rec: dict, frozen: bool, fetch_hourly: FetchHourly,
     return round(pln, 2), 'hourly_zone', 'hourly_zone_invoice', old_kwh
 
 
+def _delta(old, new) -> Optional[float]:
+    """Zmiana wartości; nowa wartość przy braku starej liczy się od 0 (jak w sumie ROI)."""
+    if not isinstance(new, (int, float)):
+        return None
+    return new - (old if isinstance(old, (int, float)) else 0.0)
+
+
 def _build(records: list, reconciled_months: set, fetch_hourly: FetchHourly,
            price_at: Optional[PriceAt], roi_kwargs: dict) -> tuple:
+    """-> (raport, {(rok, miesiąc): tylko przeliczone pola}, rekordy po zmianie)."""
     if price_at is None:
         raise ValueError('price_at is required')
     months_out, unchanged = [], []
+    updates: dict = {}
     new_dicts: list[dict] = []
 
     for r in sorted(records, key=lambda rec: (rec.year, rec.month)):
@@ -82,18 +92,34 @@ def _build(records: list, reconciled_months: set, fetch_hourly: FetchHourly,
             new_dicts.append(d)
             continue
         frozen = (r.year, r.month) in reconciled_months
-        new_pln, tag, method, kwh = _reprice_record(d, frozen, fetch_hourly, price_at)
+        produced_h, exported_h, charge_h, discharge_h = fetch_hourly(r.year, r.month)
+        new_pln, tag, method, kwh = _reprice_record(d, frozen, produced_h, exported_h, price_at)
+        new_bat = battery_effect(produced_h, exported_h, charge_h, discharge_h, price_at)
         old_pln = d.get('self_consumed_savings_pln')
+        old_bat = d.get('battery_arbitrage_savings_pln')
+        old_bat_pricing = d.get('battery_pricing')
+
+        changes: dict = {}
         if new_pln is not None:
-            d['self_consumed_savings_pln'] = new_pln
+            changes['self_consumed_savings_pln'] = new_pln
         if new_pln is not None or d.get('sc_pricing') != 'hourly_zone':
-            d['sc_pricing'] = tag  # chwilowy brak danych nie degraduje wyceny godzinowej
-        shown_new = new_pln if new_pln is not None else old_pln
-        delta = (round(shown_new - old_pln, 2)
-                 if isinstance(shown_new, (int, float)) and isinstance(old_pln, (int, float))
-                 else None)
+            changes['sc_pricing'] = tag  # chwilowy brak danych nie degraduje wyceny godzinowej
+        if new_bat is not None:
+            changes['battery_arbitrage_savings_pln'] = new_bat
+            changes['battery_pricing'] = 'hourly'
+        d.update(changes)
+        updates[(r.year, r.month)] = changes
+
+        deltas = [x for x in (_delta(old_pln, d.get('self_consumed_savings_pln')),
+                              _delta(old_bat, d.get('battery_arbitrage_savings_pln')))
+                  if x is not None]
         months_out.append({'ym': ym, 'method': method, 'old_pln': old_pln,
-                           'new_pln': shown_new, 'delta_pln': delta,
+                           'new_pln': d.get('self_consumed_savings_pln'),
+                           'old_battery_pln': old_bat,
+                           'new_battery_pln': d.get('battery_arbitrage_savings_pln'),
+                           'old_battery_pricing': old_bat_pricing,
+                           'new_battery_pricing': d.get('battery_pricing'),
+                           'delta_pln': round(sum(deltas), 2) if deltas else None,
                            'kwh': kwh, 'frozen': frozen})
         new_dicts.append(d)
 
@@ -104,7 +130,7 @@ def _build(records: list, reconciled_months: set, fetch_hourly: FetchHourly,
         'roi_after': _roi_headline(roi.calculate([MonthlyRecord.from_dict(d) for d in new_dicts], **roi_kwargs)),
         'total_delta_pln': round(sum(m['delta_pln'] or 0.0 for m in months_out), 2),
     }
-    return report, new_dicts
+    return report, updates
 
 
 def simulate(records: list, reconciled_months: Optional[set] = None,
@@ -139,22 +165,21 @@ def apply(path: Path = historic_store.DEFAULT_PATH, reconciled_months: Optional[
     Wynik jak simulate() + 'backup_path'. Idempotentny."""
     doc = historic_store._load_document(path)
     records = [MonthlyRecord.from_dict(m) for m in doc.get('months', [])]
-    report, new_dicts = _build(records, reconciled_months or set(),
-                               fetch_hourly or _default_fetch_hourly, price_at, roi_kwargs or {})
+    report, updates = _build(records, reconciled_months or set(),
+                             fetch_hourly or _default_fetch_hourly, price_at, roi_kwargs or {})
 
     backup_path = None
     if path.exists():
         backup_path = _write_backup(path)
 
     # Pobieranie godzinowe jest wolne — przed zapisem czytamy dokument ponownie i nakładamy
-    # tylko dwa pola, żeby nie nadpisać zmian zapisanych w międzyczasie (faktura, zamknięcie miesiąca).
-    repriced = {(d['year'], d['month']): d for d in new_dicts}
+    # tylko przeliczone pola, żeby nie nadpisać zmian zapisanych w międzyczasie (faktura, zamknięcie miesiąca).
     doc = historic_store._load_document(path)
     for m in doc.get('months', []):
-        new = repriced.get((m.get('year'), m.get('month')))
-        if new is not None:
-            m['self_consumed_savings_pln'] = new.get('self_consumed_savings_pln')
-            m['sc_pricing'] = new.get('sc_pricing')
+        changes = updates.get((m.get('year'), m.get('month')), {})
+        if 'self_consumed_savings_pln' not in changes and m.get('sc_pricing') == 'hourly_zone':
+            changes = {k: v for k, v in changes.items() if k != 'sc_pricing'}
+        m.update(changes)
     historic_store._save_document(doc, path)
     logger.info('sc_reprice applied: %d month(s), backup %s', len(report['months']), backup_path)
     report['backup_path'] = str(backup_path) if backup_path else None

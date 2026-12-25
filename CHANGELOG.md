@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Zmienione
+- Bateria wyceniana godzina po godzinie: „efekt baterii” to różnica między faktyczną oszczędnością
+  (zużycie domu minus import, po cenie godziny) a autokonsumpcją PV. Obejmuje straty, więc **może być ujemny**.
+  Nazwy pola i encji `battery_arbitrage_savings` bez zmian; **po przeliczeniu historii wartość zmieni się skokowo.**
+  Gdy brakuje danych godzinowych lub ceny, działa dawna metoda (stawki miesiąca).
+- Panel: etykieta „Efekt baterii” zamiast „Arbitraż”, wartości ujemne widoczne na wykresach i w tabelach.
+
+### Dodane
+- Ustawienia → „Przeliczenie historii”: „Symuluj przeliczenie” z tabelą różnic i „Zapisz” (kopia przed zapisem).
+
 ### Naprawione
 - Dane CPI: GUS zmienił nazwę pliku — adres CSV jest teraz czytany ze strony publikacji (z adresem zapasowym).
   Krótszy plik nie nadpisuje dłuższej historii, a przestarzałe dane są oznaczane „szacunek od RRRR-MM”.

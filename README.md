@@ -103,7 +103,7 @@ Matches the source spreadsheet exactly:
 
 ```
 status = dofinansowanie + oszczędności
-       = subsidy + (self_consumption_savings + feedin_revenue + battery_arbitrage)
+       = subsidy + (self_consumption_savings + feedin_revenue + battery_effect)
 ROI %  = status / gross_investment × 100
 ```
 
@@ -129,7 +129,7 @@ All sensors appear under one device **PV ROI Tracker** in HA Settings → Device
 | `pv_roi_tracker_roi_pct` | PV ROI | % | (subsidy + savings) / gross × 100 |
 | `pv_roi_tracker_payback_years` | PV Payback Remaining | years | |
 | `pv_roi_tracker_payback_date` | PV Payback Date | — | ISO date |
-| `pv_roi_tracker_total_savings` | PV Total Savings | PLN | self-consumption + feed-in + arbitrage |
+| `pv_roi_tracker_total_savings` | PV Total Savings | PLN | self-consumption + feed-in + battery effect |
 | `pv_roi_tracker_self_consumption_savings` | PV Self-Consumption Savings | PLN | |
 | `pv_roi_tracker_feedin_revenue` | PV Feed-in Revenue | PLN | |
 | `pv_roi_tracker_net_investment` | PV Net Investment | PLN | gross − subsidy |
@@ -137,7 +137,7 @@ All sensors appear under one device **PV ROI Tracker** in HA Settings → Device
 | `pv_roi_tracker_total_produced_kwh` | PV Total Produced | kWh | |
 | `pv_roi_tracker_total_exported_kwh` | PV Total Exported | kWh | |
 | `pv_roi_tracker_specific_yield` | PV Specific Yield | kWh/kWp | lifetime |
-| `pv_roi_tracker_battery_arbitrage_savings` | PV Battery Arbitrage Savings | PLN | grid-charged off-peak |
+| `pv_roi_tracker_battery_arbitrage_savings` | PV Battery Arbitrage Savings | PLN | battery effect; may be negative |
 | `pv_roi_tracker_net_profit` | PV Net Profit | PLN | `status − gross_investment`; negative before payback (since v0.35.4 — previously clamped to 0, indistinguishable from "no data"), `state_class: measurement` |
 | `pv_roi_tracker_current_month_savings` | PV Savings This Month | PLN | |
 | `pv_roi_tracker_rcem_scrape_status` | RCEm Scrape Status | — | ok / pending / retrying / error |
@@ -191,7 +191,7 @@ Dashboard is set up, refreshed once at startup and daily at 03:00.
 | `self_consumed_kwh` | **Derived**: `max(0, produced_kwh − exported_kwh)` |
 | `buy_price_pln_kwh` | blended peak/offpeak from `tariff_config.json` (od v0.31.0 — previously a hardcoded 1.23/0.63 fallback that never saw a tariff change until the invoice arrived); fallback `sensor.srednia_cena_energii_w_miesiacu` |
 | `feedin_price_pln_kwh` | scraped from PSE (RCEm) |
-| battery arbitrage | `sensor.battery_grid_charge_off_peak_monthly` (kWh) × (peak × efficiency − offpeak); fallback `sensor.battery_arbitrage_savings_monthly` |
+| battery effect (`battery_arbitrage_savings_pln`, `battery_pricing`) | `hourly`: Σ (produced − exported + discharged − charged) × hour price − Σ max(0, produced − exported) × hour price, i.e. actual saving (house − import) minus PV self-consumption; includes losses, may be negative. Fallback `monthly_rate` when hourly data or a price is missing: `sensor.battery_grid_charge_off_peak_monthly` (kWh) × (peak × efficiency − offpeak), else `sensor.battery_arbitrage_savings_monthly`. History is repriced from Settings → „Przeliczenie historii” |
 | Solcast projection | `sensor.solcast_pv_forecast_*` (7 days) |
 | RCE today | `sensor.rce_pse_price` (attribute `prices`, integracja `rce_pse`) |
 
@@ -243,7 +243,7 @@ Add `https://github.com/miczu71/pv_roi_tracker` in **Settings → Add-ons → Ad
 | `comparison_yield_rate` | `0.055` | Alternative-investment yield (bond comparison) |
 | `asset_lifetime_years` | `25.0` | Horizon for the NPV/IRR cashflow projection (od v0.31.0) |
 | `panel_degradation_pct_year` | `0.5` | Assumed yearly panel output decay applied to projected NPV/IRR cashflows (od v0.31.0) |
-| `battery_roundtrip_efficiency` | `0.92` | Battery round-trip efficiency for arbitrage savings |
+| `battery_roundtrip_efficiency` | `0.92` | Battery round-trip efficiency for the `monthly_rate` fallback of the battery effect |
 | `monthly_notify` | `true` | Push a Polish month-close summary via `notify.family` |
 | `payment_reminders` | `true` | Push a Polish payment-due reminder for unpaid eBOK invoices (day before and on the due date); the status bar is unaffected |
 | `co2_factor_kg_kwh` | `0.597` | Grid CO₂ emission factor for the avoided-emissions sensor (KOBiZE, end-user electricity) |
@@ -281,7 +281,7 @@ All files are backed up daily to `/share/pv_roi_tracker`.
 `/api/data`'s `yoy` key: porównanie MTD (te same elapsed dni bieżącego miesiąca
 vs rok temu) i YTD (od 1.01 do dziś vs tę samą liczbę dni rok temu), z
 addytywnym rozbiciem Δ oszczędności na 5 przyczyn (produkcja/pogoda,
-autokonsumpcja, cena zakupu, cena RCEm, arbitraż baterii — suma == Δ
+autokonsumpcja, cena zakupu, cena RCEm, efekt baterii — suma == Δ
 dokładnie), projekcją tempa roku i seriami do wykresu narastająco. Cena
 eksportu bieżącego (niezamkniętego) miesiąca liczona dwiema metodami
 (`yoy.METHODS`, wybór w `method_default`):

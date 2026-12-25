@@ -576,3 +576,30 @@ def test_deposit_sim_wynik_z_wejsciami_jest_serializowalny(monkeypatch, tmp_path
     payload = json.loads(json.dumps(web._state['deposit']))
     assert payload['shadow'] and payload['season'] and payload['daily']
     assert payload['next_invoice']['expected_issue'] == '2027-01-14'
+
+
+# ── r/r miesiąca do dziś: efekt baterii po obu stronach tą samą metodą ──────
+
+def _rr_rec(year, value, pricing):
+    from pv_roi_tracker.models import MonthlyRecord
+    return MonthlyRecord(year=year, month=11, battery_arbitrage_savings_pln=value,
+                         battery_pricing=pricing)
+
+
+@pytest.mark.parametrize('cur,prev,expected', [
+    ('hourly', 'hourly', -2.5),
+    ('hourly', 'monthly_rate', 9.0),
+    ('hourly', None, 9.0),
+    ('monthly_rate', 'hourly', 9.0),
+])
+def test_mtd_current_battery_method(cur, prev, expected):
+    from datetime import date
+    from pv_roi_tracker.main import _mtd_current_battery
+    records = [_rr_rec(2025, 30.0, prev), _rr_rec(2026, -2.5, cur)]
+    assert _mtd_current_battery(records, date(2026, 11, 17), 9.0) == expected
+
+
+def test_mtd_current_battery_without_records_uses_fallback():
+    from datetime import date
+    from pv_roi_tracker.main import _mtd_current_battery
+    assert _mtd_current_battery([], date(2026, 11, 17), 9.0) == 9.0

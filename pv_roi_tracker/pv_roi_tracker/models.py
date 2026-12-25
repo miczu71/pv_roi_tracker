@@ -40,7 +40,8 @@ class MonthlyRecord:
     purchase_cost_pln: Optional[float] = None
     feedin_revenue_pln: Optional[float] = None
     specific_yield: Optional[float] = None
-    battery_arbitrage_savings_pln: Optional[float] = None  # grid-charged off-peak × 0.50 PLN/kWh
+    # Efekt baterii (może być ujemny); sposób wyceny w battery_pricing.
+    battery_arbitrage_savings_pln: Optional[float] = None
     rcem_status: str = 'confirmed'  # 'confirmed' | 'pending' | 'missing'
     projected_month_kwh: Optional[float] = None           # Solcast-based projection, current month only
     projected_month_savings_pln: Optional[float] = None   # Solcast × historical savings/kWh, current month only
@@ -70,6 +71,8 @@ class MonthlyRecord:
     cross_family_produced_kwh: Optional[float] = None
     # Sposób wyceny autokonsumpcji: 'hourly_zone' | 'monthly_avg' | None (brak wyceny).
     sc_pricing: Optional[str] = None
+    # Wycena efektu baterii: 'hourly' | 'monthly_rate' | None (stare rekordy lub brak wartości).
+    battery_pricing: Optional[str] = None
 
     def key(self) -> tuple[int, int]:
         return (self.year, self.month)

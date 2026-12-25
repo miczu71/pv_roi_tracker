@@ -557,23 +557,25 @@ def test_zone_priced_sc_success_returns_pln_and_hourly_tag():
     sources = {'solar': ['sensor.solar'], 'grid_export': ['sensor.export']}
 
     def fake_role(entity_ids, year, month):
+        if not entity_ids:
+            return {}  # role baterii nieskonfigurowane w `sources`
         if entity_ids == ['sensor.solar']:
             return {'2026-07-01T10': 2.0}
         return {'2026-07-01T10': 0.5}
 
     with patch.object(lr, 'get_hourly_role_kwh', side_effect=fake_role):
-        assert lr._zone_priced_sc(2026, 7, sources, lambda h: 0.8) == (1.2, 'hourly_zone')
+        assert lr._zone_priced_sc(2026, 7, sources, lambda h: 0.8) == (1.2, 'hourly_zone', None)
 
 
 def test_zone_priced_sc_empty_production_falls_back_to_monthly_avg():
     sources = {'solar': ['sensor.solar'], 'grid_export': ['sensor.export']}
     with patch.object(lr, 'get_hourly_role_kwh', return_value={}):
-        assert lr._zone_priced_sc(2026, 7, sources, lambda h: 0.8) == (None, 'monthly_avg')
+        assert lr._zone_priced_sc(2026, 7, sources, lambda h: 0.8) == (None, 'monthly_avg', None)
 
 
 def test_zone_priced_sc_without_price_at_returns_none_none():
     sources = {'solar': ['sensor.solar'], 'grid_export': ['sensor.export']}
-    assert lr._zone_priced_sc(2026, 7, sources, None) == (None, None)
+    assert lr._zone_priced_sc(2026, 7, sources, None) == (None, None, None)
 
 
 def test_get_hourly_role_kwh_sums_entities_and_skips_negative():
@@ -690,3 +692,85 @@ def test_measured_zones_rejects_partial_meters():
     from pv_roi_tracker import live_reader
     assert live_reader._measured_zones({'other': 100.0}, 300.0, '2026-12') is None
     assert live_reader._measured_zones({'other': 98.0}, 100.0, '2026-12') == {'other': 100.0}
+
+
+# ── Efekt baterii godzinowo (battery_pricing) ────────────────────────────────
+
+_BAT_ROLES = {
+    'sensor.energy_pv': {'2026-11-10T03': 0.0, '2026-11-10T18': 0.0},
+    'sensor.power_meter_exported': {'2026-11-10T03': 0.0, '2026-11-10T18': 0.0},
+    'sensor.battery_total_charge': {'2026-11-10T03': 10.0},
+    'sensor.battery_total_discharge': {'2026-11-10T18': 9.0},
+}
+
+
+def _bat_price(hour):
+    return 0.5 if hour.endswith('03') else 1.0
+
+
+def _hourly_roles(calls, broken=()):
+    def fake(entity_ids, year, month):
+        calls.append(tuple(entity_ids))
+        if entity_ids[0] in broken:
+            return {}
+        return dict(_BAT_ROLES[entity_ids[0]])
+    return fake
+
+
+def _read_with_hourly(reader, broken=()):
+    calls: list = []
+    values = {'sensor.energy_pv': 210.0, 'sensor.power_meter_exported': 82.0, _ARB_ENTITY: 10.0}
+    states = {'sensor.inverter_yield_monthly': 200.0, _ARB_ENTITY: 10.0}
+    with (
+        patch.object(lr, '_get_state', side_effect=lambda eid: states.get(eid)),
+        patch.object(lr, '_solcast_month_projection', return_value=None),
+        patch.object(lr, 'get_energy_dashboard_sources', return_value=_fixed_sources()),
+        patch.object(lr, '_fetch_lifetime_month_stats', return_value=values),
+        patch.object(lr, 'get_hourly_role_kwh', side_effect=_hourly_roles(calls, broken)),
+        patch('pv_roi_tracker.live_reader.date') as mock_date,
+    ):
+        mock_date.today.return_value = date(2026, 11, 17)
+        kw = dict(peak_gross=1.0, offpeak_gross=0.5, price_at=_bat_price)
+        rec = reader(**kw)
+    return rec, calls
+
+
+_READERS = [
+    pytest.param(lambda **kw: lr.read_current_month(**kw), id='current'),
+    pytest.param(lambda **kw: lr.read_month_from_statistics(2026, 11, **kw), id='statistics'),
+]
+
+
+@pytest.mark.parametrize('reader', _READERS)
+def test_readers_price_battery_hourly_and_fetch_each_role_once(reader):
+    rec, calls = _read_with_hourly(reader)
+    assert rec.battery_arbitrage_savings_pln == pytest.approx(4.0)
+    assert rec.battery_pricing == 'hourly'
+    assert len(calls) == 4 and len(set(calls)) == 4
+
+
+@pytest.mark.parametrize('reader', _READERS)
+def test_readers_battery_fetch_failure_falls_back_and_keeps_sc(reader):
+    rec, _ = _read_with_hourly(reader, broken=('sensor.battery_total_discharge',))
+    assert rec.battery_pricing == 'monthly_rate'
+    assert rec.battery_arbitrage_savings_pln == pytest.approx(
+        10.0 * (1.0 * lr._BATTERY_RT_EFF - 0.5), abs=0.01)
+    assert rec.sc_pricing == 'hourly_zone'
+
+
+def test_build_record_battery_pricing_none_without_any_arbitrage():
+    with patch.object(lr, '_get_state', side_effect=lambda eid: None):
+        rec = lr._build_record(
+            year=2026, month=7, produced=100.0, exported=40.0,
+            peak=1.0, offpeak=2.0, arb_kwh=None, rcem_price=0.35)
+    assert rec.battery_arbitrage_savings_pln is None
+    assert rec.battery_pricing is None
+
+
+def test_build_record_negative_battery_effect_is_kept():
+    with patch.object(lr, '_get_state', side_effect=lambda eid: None):
+        rec = lr._build_record(
+            year=2026, month=7, produced=100.0, exported=40.0,
+            peak=1.0, offpeak=2.0, arb_kwh=5.0, rcem_price=0.35, battery_savings_pln=-3.5)
+    assert rec.battery_arbitrage_savings_pln == -3.5
+    assert rec.battery_pricing == 'hourly'

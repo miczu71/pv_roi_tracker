@@ -41,3 +41,31 @@ def zone_priced_self_consumption(
         kwh += sc
         pln += sc * price
     return round(kwh, 3), round(pln, 2)
+
+
+def battery_effect(
+    produced_h: dict,
+    exported_h: dict,
+    charge_h: dict,
+    discharge_h: dict,
+    price_at: Callable[[str], Optional[float]],
+) -> Optional[float]:
+    """Efekt baterii w PLN (może być ujemny): faktyczna oszczędność minus autokonsumpcja PV.
+
+    Σ (prod − eksport + rozład. − ład.) × cena − Σ max(0, prod − eksport) × cena po sumie
+    zbiorów godzin; brak godziny w roli = 0. None, gdy którakolwiek rola jest pusta (np.
+    nieudany odczyt dałby fałszywy zysk albo stratę) lub brak ceny godziny z niezerową różnicą."""
+    if not (produced_h and exported_h and charge_h and discharge_h):
+        return None
+    pln = 0.0
+    for hour in sorted(set(produced_h) | set(exported_h) | set(charge_h) | set(discharge_h)):
+        pv = produced_h.get(hour, 0.0) - exported_h.get(hour, 0.0)
+        diff = pv + discharge_h.get(hour, 0.0) - charge_h.get(hour, 0.0) - max(0.0, pv)
+        if abs(diff) < 1e-9:
+            continue
+        price = price_at(hour)
+        if price is None:
+            logger.warning('battery_effect: brak ceny dla godziny %s — efekt baterii bez wyceny godzinowej', hour)
+            return None
+        pln += diff * price
+    return round(pln, 2)

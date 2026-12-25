@@ -187,8 +187,9 @@ tbody tr.yr  td { background: #f7fafc; font-weight: 700; font-size: 11.5px; colo
 .override-form input { font-size: 13px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--text); }
 .override-form button { padding: 6px 16px; background: var(--accent); color: #fff; border: none; border-radius: 5px; font-size: 13px; font-weight: 600; cursor: pointer; }
 .override-form button:hover { background: #1d4ed8; }
-#ovMsg.ok, #batMsg.ok   { color: var(--green); }
-#ovMsg.err, #batMsg.err { color: var(--red); }
+.override-form button:disabled { opacity: .45; cursor: not-allowed; }
+#ovMsg.ok, #batMsg.ok, #scRepriceMsg.ok    { color: var(--green); }
+#ovMsg.err, #batMsg.err, #scRepriceMsg.err { color: var(--red); }
 .rcem-badge { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 10px; text-transform: uppercase; letter-spacing: .4px; margin-left: 8px; vertical-align: middle; }
 .rcem-badge.ok       { background: #d1fae5; color: #065f46; }
 .rcem-badge.pending  { background: #e0e7ff; color: #3730a3; }
