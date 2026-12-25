@@ -213,10 +213,11 @@ def _do_refresh() -> None:
             return
         new_index = _build_chain_index(mom)
         with _lock:
-            current_end = max(_index, default="")
-        if max(new_index) < current_end:
-            logger.warning("CPI fetch ends at %s, have %s — keeping current index",
-                           max(new_index), current_end)
+            current = _index
+        # Krótszy plik z którejkolwiek strony zgubiłby np. miesiąc uruchomienia instalacji.
+        if current and (max(new_index) < max(current) or min(new_index) > min(current)):
+            logger.warning("CPI fetch covers %s..%s, have %s..%s — keeping current index",
+                           min(new_index), max(new_index), min(current), max(current))
             return
         _apply_index(new_index)
         _save_cache(new_index)

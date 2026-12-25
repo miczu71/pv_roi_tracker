@@ -97,6 +97,27 @@ def test_api_data_deflator_from_commissioning_and_bills(client, monkeypatch):
     assert (rows[0]['bill_without_pv'], rows[0]['bill_with_pv']) == (400.0, 50.0)
 
 
+def test_api_data_summary_carries_financial_fields(client, monkeypatch):
+    from datetime import date
+    from pv_roi_tracker.models import MonthlyRecord
+    from pv_roi_tracker.roi import calculate
+
+    monkeypatch.setattr(web, '_state', dict(web._state))
+    records = [MonthlyRecord(year=2024, month=m, produced_kwh=500.0, consumed_kwh=400.0,
+                             self_consumed_savings_pln=300.0, feedin_revenue_pln=50.0)
+               for m in range(1, 13)]
+    result = calculate(records, today=date(2025, 1, 15), gross_investment=20000.0, subsidy=5000.0,
+                       replacements=[(2035, 1000.0), (2090, 2000.0)])
+    web.update_state(result, records, None)
+
+    summary = client.get('/api/data').get_json()['summary']
+    assert result.npv is not None and result.irr_pct is not None
+    for name in ('npv', 'irr_pct', 'real_roi_pct', 'replacements_applied', 'replacements_ignored'):
+        assert summary[name] == getattr(result, name), name
+    assert summary['replacements_applied'] == [{'year': 2035, 'cost': 1000.0}]
+    assert summary['replacements_ignored'] == [{'year': 2090, 'cost': 2000.0}]
+
+
 def test_no_duplicated_charset_in_content_type(client):
     """Regression guard: Werkzeug appends '; charset=utf-8' to text/* mimetypes
     unconditionally, so passing an already-charset-qualified mimetype string

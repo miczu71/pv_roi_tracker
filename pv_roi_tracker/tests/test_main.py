@@ -609,3 +609,17 @@ def test_replacement_costs_zeros_skip_silently(caplog):
     assert main_module.replacement_costs([('bateria', 0.0, 0)]) == []
     assert not caplog.records
     assert main_module.REPLACEMENTS == []
+
+
+def test_replacement_options_reach_roi_kwargs():
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    env = {**os.environ, 'BATTERY_REPLACEMENT_COST': '8000', 'BATTERY_REPLACEMENT_YEAR': '2035',
+           'INVERTER_REPLACEMENT_COST': '4000', 'INVERTER_REPLACEMENT_YEAR': '2038'}
+    out = subprocess.run(
+        [sys.executable, '-c',
+         'from pv_roi_tracker import main; print("R=", main.roi_kwargs()["replacements"])'],
+        env=env, cwd=Path(__file__).parents[1], capture_output=True, text=True, check=True).stdout
+    assert 'R= [(2035, 8000.0), (2038, 4000.0)]' in out

@@ -144,3 +144,9 @@ def test_battery_effect_rejects_role_covering_part_of_month(first_day, priced):
 def test_battery_effect_allows_role_silent_on_last_day():
     full = _month_role(1, 1.0, days=3)
     assert battery_effect(_month_role(1, 1.0, days=2), full, full, full, lambda h: 1.0) is not None
+
+
+def test_battery_effect_ignores_battery_export_to_grid():
+    # rozładowanie oddane do sieci to przychód ze sprzedaży, nie oszczędność
+    roles = {_C: 0.0, _E: 0.0}, {_C: 0.0, _E: 3.0}, {_C: 0.0}, {_E: 3.0}
+    assert battery_effect(*roles, lambda h: 1.0) == 0.0

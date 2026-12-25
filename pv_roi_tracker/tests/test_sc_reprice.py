@@ -272,6 +272,19 @@ def test_apply_keeps_values_changed_meanwhile_when_nothing_recomputed(tmp_path):
     assert saved['battery_arbitrage_savings_pln'] == 45.0
 
 
+def test_apply_keeps_battery_corrected_during_recompute(tmp_path):
+    path = tmp_path / 'historic.json'
+    historic_store.save([_bat_rec()], path)
+
+    def fetch(y, m):
+        historic_store.patch_month_field(2026, 6, 'battery_arbitrage_savings_pln', 45.0, path)
+        return _fetch_bat(y, m)
+
+    sc_reprice.apply(path, fetch_hourly=fetch, price_at=_price)
+    saved = json.loads(path.read_text())['months'][0]
+    assert (saved['battery_arbitrage_savings_pln'], saved['battery_pricing']) == (45.0, 'manual')
+
+
 def test_manual_battery_patch_sets_manual_tag(tmp_path):
     path = tmp_path / 'historic.json'
     historic_store.save([_bat_rec(pricing='hourly')], path)

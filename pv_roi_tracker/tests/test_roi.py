@@ -783,7 +783,7 @@ def test_replacements_without_commissioning_date_are_empty():
 @pytest.mark.parametrize('year', [2023, 2030, 2047])
 def test_huge_replacement_cost_never_raises(cost, year):
     r = _rcalc(replacements=[(year, cost)])
-    assert r.irr_pct is None or isinstance(r.irr_pct, float)
+    assert r.irr_pct is None
 
 
 @pytest.mark.parametrize('cashflows', [
@@ -797,6 +797,28 @@ def test_irr_degenerate_cashflows_return_number_or_none(cashflows):
     from pv_roi_tracker.roi import _irr
     r = _irr(cashflows)
     assert r is None or r > -1.0
+
+
+@pytest.mark.parametrize('cashflows,rate', [
+    ([-100.0, 110.0], 0.10), ([-100.0, 90.0], -0.10), ([-100.0, 0.0, 121.0], 0.10)])
+def test_irr_known_values(cashflows, rate):
+    from pv_roi_tracker.roi import _irr
+    assert _irr(cashflows) == pytest.approx(rate, abs=1e-6)
+
+
+def test_irr_pct_is_compounded_annual_rate(monkeypatch):
+    from pv_roi_tracker import roi
+    monkeypatch.setattr(roi, '_irr', lambda cfs: 0.01)
+    assert _rcalc().irr_pct == pytest.approx(12.68)
+
+
+def test_real_savings_subtract_month_with_loss():
+    records = _rrecords()
+    records[0].self_consumed_savings_pln = -20.0
+    records[0].feedin_revenue_pln = 0.0
+    records[0].battery_arbitrage_savings_pln = 0.0
+    r = calculate(records, today=_RTODAY, gross_investment=51_900.0, subsidy=28_714.0, inflation=0.0)
+    assert r.real_total_savings == pytest.approx(r.total_savings, abs=0.01)
 
 
 def test_forecast_lifetime_replacement_lowers_all_bands_from_year():

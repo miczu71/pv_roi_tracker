@@ -25,7 +25,7 @@ All notable changes to this project will be documented in this file.
 - Porównanie r/r do dziś: efekt baterii obu lat z tych samych dni, bez niepełnego dnia bieżącego.
 - Najlepszy i najsłabszy miesiąc uwzględniają efekt baterii.
 - Dane CPI: GUS zmienił nazwę pliku — adres CSV jest teraz czytany ze strony publikacji (z adresem zapasowym).
-  Krótszy plik nie nadpisuje dłuższej historii, a przestarzałe dane są oznaczane „szacunek od RRRR-MM”.
+  Plik obejmujący krótszy okres (z początku lub końca) nie nadpisuje dłuższej historii, a przestarzałe dane są oznaczane „szacunek od RRRR-MM”.
 - ROI realny liczony w złotych z miesiąca uruchomienia: dawniejsze oszczędności ważą więcej, dotacja nie jest
   pomniejszana, bieżący miesiąc jest wliczony. **Wartość `real_roi_pct` i `real_total_savings` zmieni się skokowo.**
 - „vs Obligacje”: po stronie PV same oszczędności, bez dotacji (obligacja startuje od wkładu po dotacji).

@@ -137,6 +137,27 @@ def test_refresh_keeps_longer_index(monkeypatch):
     assert not cpi._CACHE_PATH.exists()
 
 
+def test_refresh_keeps_index_when_file_starts_later(monkeypatch):
+    old = {'2022-08': 100.0, '2026-10': 120.0}
+    monkeypatch.setattr(cpi, '_index', old)
+    monkeypatch.setattr(cpi, '_fetch_mom', lambda: {'2026-11': 100.5})
+    cpi._do_refresh()
+    assert cpi._index == old
+    assert not cpi._CACHE_PATH.exists()
+
+
+# ── łańcuch i deflator ───────────────────────────────────────────────────────
+
+def test_chain_index_compounds_monthly_changes():
+    index = cpi._build_chain_index({'2026-01': 101.0, '2026-02': 102.0})
+    assert index == pytest.approx({'2025-12': 100.0, '2026-01': 101.0, '2026-02': 103.02})
+
+
+def test_deflator_extends_past_index_end_with_flat_rate(monkeypatch):
+    monkeypatch.setattr(cpi, '_index', {'2026-01': 100.0, '2026-02': 102.0})
+    assert cpi.get_deflator((2026, 1), (2027, 2), 0.05) == pytest.approx(1.02 * 1.05)
+
+
 # ── szacunek za końcem danych ────────────────────────────────────────────────
 
 def test_estimated_from(monkeypatch):

@@ -104,6 +104,16 @@ REPLACEMENTS = replacement_costs([
 ])
 
 
+def roi_kwargs() -> dict:
+    """Parametry instalacji z opcji dodatku dla roi.calculate."""
+    return dict(gross_investment=GROSS_INVESTMENT, subsidy=SUBSIDY,
+                system_kwp=SYSTEM_KWP, discount_rate=DISCOUNT_RATE,
+                inflation=INFLATION_RATE, comparison_yield=COMPARISON_YIELD,
+                co2_factor=CO2_FACTOR, asset_lifetime_years=ASSET_LIFETIME_YEARS,
+                panel_degradation_pct_year=PANEL_DEGRADATION_PCT_YEAR,
+                replacements=REPLACEMENTS)
+
+
 def previous_month(today) -> tuple:
     """Poprzedni miesiąc kalendarzowy względem `today` (obsługuje zawijanie stycznia)."""
     return (today.year - 1, 12) if today.month == 1 else (today.year, today.month - 1)
@@ -734,14 +744,6 @@ def main() -> None:
                     out.add((y, m))
         return out
 
-    def _roi_kwargs() -> dict:
-        return dict(gross_investment=GROSS_INVESTMENT, subsidy=SUBSIDY,
-                   system_kwp=SYSTEM_KWP, discount_rate=DISCOUNT_RATE,
-                   inflation=INFLATION_RATE, comparison_yield=COMPARISON_YIELD,
-                   co2_factor=CO2_FACTOR, asset_lifetime_years=ASSET_LIFETIME_YEARS,
-                   panel_degradation_pct_year=PANEL_DEGRADATION_PCT_YEAR,
-                   replacements=REPLACEMENTS)
-
     def _rebase_fetch_month(y: int, m: int):
         return live_reader.read_month_from_statistics(y, m, price_at=_sc_price_at())
 
@@ -751,7 +753,7 @@ def main() -> None:
         return _rebase.simulate(
             records, reconciled_months=_reconciled_months(),
             fetch_month=_rebase_fetch_month,
-            roi_kwargs=_roi_kwargs())
+            roi_kwargs=roi_kwargs())
 
     _web.set_simulate_rebase_callback(_simulate_rebase)
 
@@ -760,7 +762,7 @@ def main() -> None:
         report = _rebase.apply(
             path=HISTORIC_PATH, reconciled_months=_reconciled_months(),
             fetch_month=_rebase_fetch_month,
-            roi_kwargs=_roi_kwargs())
+            roi_kwargs=roi_kwargs())
         poll_and_publish()
         return report
 
@@ -770,14 +772,14 @@ def main() -> None:
         from . import sc_reprice as _scr
         records = historic_store.load(HISTORIC_PATH)
         return _scr.simulate(records, reconciled_months=_reconciled_months(),
-                             price_at=_sc_price_at(), roi_kwargs=_roi_kwargs())
+                             price_at=_sc_price_at(), roi_kwargs=roi_kwargs())
 
     _web.set_simulate_sc_reprice_callback(_simulate_sc_reprice)
 
     def _apply_sc_reprice() -> dict:
         from . import sc_reprice as _scr
         report = _scr.apply(path=HISTORIC_PATH, reconciled_months=_reconciled_months(),
-                            price_at=_sc_price_at(), roi_kwargs=_roi_kwargs())
+                            price_at=_sc_price_at(), roi_kwargs=roi_kwargs())
         poll_and_publish()
         return report
 
@@ -1698,7 +1700,7 @@ def main() -> None:
                 _last_current['record'] = None
                 _last_current['key'] = None
             all_records = concat.concat(historic, current)
-            result = roi.calculate(all_records, **_roi_kwargs())
+            result = roi.calculate(all_records, **roi_kwargs())
 
             # --- Cross-family produkcji: jedyny realny sygnał w tym kodzie ---
             # produced_kwh (rodzina Energy Dashboard) vs cross_family_produced_kwh
