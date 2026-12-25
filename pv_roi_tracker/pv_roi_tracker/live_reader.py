@@ -831,16 +831,16 @@ def _build_record(
     offpeak_px = offpeak_gross if offpeak_gross is not None else _TARIFF_OFFPEAK_PRICE
 
     # Efekt baterii: godzinowy, a bez niego kWh z sieci w dolinie × (peak_rate × eff − offpeak_rate)
-    battery_pricing: Optional[str] = 'monthly_rate'
     if battery_savings_pln is not None:
         arbitrage: Optional[float] = battery_savings_pln
-        battery_pricing = 'hourly'
     elif arb_kwh is not None:
         arbitrage = arb_kwh * (peak_px * _BATTERY_RT_EFF - offpeak_px)
     else:
         arbitrage = _get_state('sensor.battery_arbitrage_savings_monthly')
     if arbitrage is None:
-        battery_pricing = None
+        battery_pricing: Optional[str] = None
+    else:
+        battery_pricing = 'hourly' if battery_savings_pln is not None else 'monthly_rate'
 
     # Cena zakupu: ważona z taryf szczyt/dolina (surowe odczyty stref —
     # niezależnie od tego, czy purchased_kwh_peak/offpeak poniżej są

@@ -68,6 +68,13 @@ def _reprice_record(rec: dict, frozen: bool, produced_h: dict, exported_h: dict,
     return round(pln, 2), 'hourly_zone', 'hourly_zone_invoice', old_kwh
 
 
+def _without_tag_downgrade(changes: dict, current_tag: Optional[str]) -> dict:
+    """Chwilowy brak danych (tag bez nowej kwoty) nie degraduje wyceny godzinowej."""
+    if 'self_consumed_savings_pln' not in changes and current_tag == 'hourly_zone':
+        return {k: v for k, v in changes.items() if k != 'sc_pricing'}
+    return changes
+
+
 def _delta(old, new) -> Optional[float]:
     """Zmiana wartości; nowa wartość przy braku starej liczy się od 0 (jak w sumie ROI)."""
     if not isinstance(new, (int, float)):
@@ -99,11 +106,10 @@ def _build(records: list, reconciled_months: set, fetch_hourly: FetchHourly,
         old_bat = d.get('battery_arbitrage_savings_pln')
         old_bat_pricing = d.get('battery_pricing')
 
-        changes: dict = {}
+        changes: dict = {'sc_pricing': tag}
         if new_pln is not None:
             changes['self_consumed_savings_pln'] = new_pln
-        if new_pln is not None or d.get('sc_pricing') != 'hourly_zone':
-            changes['sc_pricing'] = tag  # chwilowy brak danych nie degraduje wyceny godzinowej
+        changes = _without_tag_downgrade(changes, d.get('sc_pricing'))
         if new_bat is not None:
             changes['battery_arbitrage_savings_pln'] = new_bat
             changes['battery_pricing'] = 'hourly'
@@ -177,9 +183,7 @@ def apply(path: Path = historic_store.DEFAULT_PATH, reconciled_months: Optional[
     doc = historic_store._load_document(path)
     for m in doc.get('months', []):
         changes = updates.get((m.get('year'), m.get('month')), {})
-        if 'self_consumed_savings_pln' not in changes and m.get('sc_pricing') == 'hourly_zone':
-            changes = {k: v for k, v in changes.items() if k != 'sc_pricing'}
-        m.update(changes)
+        m.update(_without_tag_downgrade(changes, m.get('sc_pricing')))
     historic_store._save_document(doc, path)
     logger.info('sc_reprice applied: %d month(s), backup %s', len(report['months']), backup_path)
     report['backup_path'] = str(backup_path) if backup_path else None

@@ -57,10 +57,11 @@ def battery_effect(
     nieudany odczyt dałby fałszywy zysk albo stratę) lub brak ceny godziny z niezerową różnicą."""
     if not (produced_h and exported_h and charge_h and discharge_h):
         return None
+    sc_h = hourly_sc(produced_h, exported_h)
     pln = 0.0
     for hour in sorted(set(produced_h) | set(exported_h) | set(charge_h) | set(discharge_h)):
         pv = produced_h.get(hour, 0.0) - exported_h.get(hour, 0.0)
-        diff = pv + discharge_h.get(hour, 0.0) - charge_h.get(hour, 0.0) - max(0.0, pv)
+        diff = pv + discharge_h.get(hour, 0.0) - charge_h.get(hour, 0.0) - sc_h.get(hour, 0.0)
         if abs(diff) < 1e-9:
             continue
         price = price_at(hour)

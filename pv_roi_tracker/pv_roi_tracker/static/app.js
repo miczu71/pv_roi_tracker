@@ -166,16 +166,18 @@ window.addEventListener('hashchange', () => {
 /* -- Summary cards -- */
 function renderCards(s) {
   const roi = s.roi_pct;
+  const bat = s.battery_arbitrage_savings || 0;
+  const batCls = bat > 0 ? 'c-green' : '';
   const cards = [
     { lbl: 'ROI',               val: pct(roi),                    cls: roi >= 100 ? 'c-green' : 'c-blue' },
     { lbl: 'Laczny zwrot',      val: pln(s.total_return),         sub: 'subsydium ' + pln(s.subsidy) + ' + oszcz. ' + pln(s.total_savings) },
-    { lbl: 'Oszczednosci',      val: pln(s.total_savings),        sub: 'autokons. ' + pln(s.self_consumption_savings) + ' / sprzedaz ' + pln(s.feedin_revenue) + ((s.battery_arbitrage_savings || 0) !== 0 ? ' / efekt baterii ' + pln(s.battery_arbitrage_savings) : '') },
+    { lbl: 'Oszczednosci',      val: pln(s.total_savings),        sub: 'autokons. ' + pln(s.self_consumption_savings) + ' / sprzedaz ' + pln(s.feedin_revenue) + (bat !== 0 ? ' / efekt baterii ' + pln(bat) : '') },
     { lbl: 'Pozostalo',         val: pln(s.remaining_to_recover), sub: 'inwestycja brutto ' + pln(s.gross_investment) },
     { lbl: 'Srednia mies.',     val: pln(s.monthly_avg_savings),  sub: 'ost. ' + s.avg_window + ' mies.' },
     { lbl: 'Splata', val: s.payback_date || '—', sub: (s.years_to_payback != null ? 'za ' + num(s.years_to_payback, 1) + ' lat' : '') + (s.payback_date_p10 && s.payback_date_p90 ? '  •  P10: ' + s.payback_date_p10.slice(0,7) + '  P90: ' + s.payback_date_p90.slice(0,7) : '') },
     { lbl: 'Produkcja lacznie', val: kwh(s.total_produced_kwh),   sub: 'uzysk ' + num(s.specific_yield, 0) + ' kWh/kWp' },
-    (s.battery_arbitrage_savings || 0) !== 0 ? { lbl: 'Efekt baterii', val: pln(s.battery_arbitrage_savings, 2), sub: 'ładowanie i rozładowanie wg cen (ujemny = straty)', cls: s.battery_arbitrage_savings > 0 ? 'c-green' : '' } : null,
-    (s.battery_arbitrage_savings || 0) !== 0 && s.total_savings > 0 ? { lbl: 'Udział baterii', val: pct(s.battery_arbitrage_savings / s.total_savings * 100), sub: 'bateria w łącznych oszczędnościach', cls: s.battery_arbitrage_savings > 0 ? 'c-green' : '' } : null,
+    bat !== 0 ? { lbl: 'Efekt baterii', val: pln(bat, 2), sub: 'ładowanie i rozładowanie wg cen (ujemny = straty)', cls: batCls } : null,
+    bat !== 0 && s.total_savings > 0 ? { lbl: 'Udział baterii', val: pct(bat / s.total_savings * 100), sub: 'bateria w łącznych oszczędnościach', cls: batCls } : null,
     s.best_month  ? { lbl: 'Najlepszy miesiac',  val: pln(s.best_month.savings),  sub: s.best_month.label,  cls: 'c-green' } : null,
     s.worst_month ? { lbl: 'Najslabszy miesiac', val: pln(s.worst_month.savings), sub: s.worst_month.label } : null,
     s.solcast_projected_kwh != null ? { lbl: 'Prognoza produkcji', val: kwh(s.solcast_projected_kwh), sub: 'produkcja + Solcast 7 dni' } : null,
@@ -2447,14 +2449,6 @@ async function saveBatteryConfig() {
 }
 
 /* -- Przeliczenie historii cenami godzinowymi (autokonsumpcja i efekt baterii) -- */
-async function _scRepricePost(url) {
-  const r = await fetch(url, { method: 'POST' });
-  let d = null;
-  try { d = await r.json(); } catch (_) { /* odpowiedź bez JSON */ }
-  if (!r.ok || !d || !d.ok) throw new Error((d && d.error) || 'HTTP ' + r.status);
-  return d;
-}
-
 function _scRepriceTable(d) {
   const rows = d.months.map(m =>
     '<tr><td>' + _esc(m.ym) + '</td>' +
@@ -2475,7 +2469,7 @@ async function simulateScReprice() {
   sim.disabled = true; apply.disabled = true;
   msg.className = ''; msg.textContent = 'Symuluję…'; out.innerHTML = '';
   try {
-    const d = await _scRepricePost('api/historic/simulate-sc-reprice');
+    const d = await tfxGet('api/historic/simulate-sc-reprice', { method: 'POST' });
     out.innerHTML = _scRepriceTable(d);
     msg.textContent = 'Łączna różnica: ' + pln(d.total_delta_pln, 2) + ' (nic nie zapisano)';
     apply.disabled = false;
@@ -2493,7 +2487,7 @@ async function applyScReprice() {
   sim.disabled = true; apply.disabled = true;
   msg.className = ''; msg.textContent = 'Zapisuję…';
   try {
-    const d = await _scRepricePost('api/historic/apply-sc-reprice');
+    const d = await tfxGet('api/historic/apply-sc-reprice', { method: 'POST' });
     document.getElementById('scRepriceResult').innerHTML = _scRepriceTable(d);
     msg.className = 'ok'; msg.textContent = 'Zapisano, różnica: ' + pln(d.total_delta_pln, 2);
     await loadData();
@@ -3981,8 +3975,8 @@ function tfxBadge(map, key) {
 function tfxZone(z) { return z == null ? '—' : (TFX_ZONE[z] || z); }
 function tfxCompLabel(k) { const c = TFX_COMP.find(x => x[0] === k); return c ? c[1] : k; }
 function tfxFmt(v, dp) { return v == null ? '—' : Number(v).toLocaleString('pl-PL', { minimumFractionDigits: dp ?? 2, maximumFractionDigits: dp ?? 2 }); }
-async function tfxGet(url) {
-  const r = await fetch(url);
+async function tfxGet(url, opts) {
+  const r = await fetch(url, opts);
   let d = null;
   try { d = await r.json(); } catch (e) { /* brak JSON */ }
   if (!r.ok || !d || d.ok === false) throw new Error((d && d.error) || ('HTTP ' + r.status));

@@ -83,6 +83,10 @@ def _find_csv_url(html: str) -> Optional[str]:
     return None
 
 
+def _download_mom(url: str) -> dict[str, float]:
+    return _parse_mom(_download(url).decode("cp1250", errors="replace"))
+
+
 def _fetch_mom() -> dict[str, float]:
     """Download GUS CSV and return MoM values {"YYYY-MM": float (previous month = 100)}."""
     link = None
@@ -94,13 +98,13 @@ def _fetch_mom() -> dict[str, float]:
         logger.warning("CPI: GUS page unavailable (%s) — using last known URL", exc)
     if link and link != _CPI_CSV_URL:
         try:
-            mom = _parse_mom(_download(link).decode("cp1250", errors="replace"))
+            mom = _download_mom(link)
             if mom:
                 return mom
             logger.warning("CPI: no MoM rows in %s — using last known URL", link)
         except Exception as exc:
             logger.warning("CPI: cannot read %s (%s) — using last known URL", link, exc)
-    return _parse_mom(_download(_CPI_CSV_URL).decode("cp1250", errors="replace"))
+    return _download_mom(_CPI_CSV_URL)
 
 
 def _parse_mom(text: str) -> dict[str, float]:
