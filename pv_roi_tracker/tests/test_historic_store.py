@@ -575,8 +575,9 @@ def _sc_rec(sc_pricing):
     return r
 
 
-def test_reconcile_invoice_hourly_zone_scales_pln(store):
-    historic_store.save([_sc_rec('hourly_zone')], store)
+@pytest.mark.parametrize('tag', ['hourly_zone', 'manual'])
+def test_reconcile_invoice_hourly_or_manual_scales_pln(store, tag):
+    historic_store.save([_sc_rec(tag)], store)
     # eksport 200 -> sc = 200 (z 300): PLN skalowane 240 * 200/300 = 160
     assert historic_store.reconcile_invoice(_invoice(exported=200.0), store)
     m = historic_store.load(store)[0]

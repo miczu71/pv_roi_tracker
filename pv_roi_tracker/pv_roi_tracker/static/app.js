@@ -2489,7 +2489,8 @@ async function applyScReprice() {
   try {
     const d = await tfxGet('api/historic/apply-sc-reprice', { method: 'POST' });
     document.getElementById('scRepriceResult').innerHTML = _scRepriceTable(d);
-    msg.className = 'ok'; msg.textContent = 'Zapisano, różnica: ' + pln(d.total_delta_pln, 2);
+    msg.className = 'ok'; msg.textContent = 'Zapisano, różnica: ' + pln(d.total_delta_pln, 2) +
+      ((d.skipped_changed || []).length ? '. Pominięto miesiące zmienione w trakcie: ' + d.skipped_changed.join(', ') + ' (powtórz symulację)' : '');
     await loadData();
   } catch (e) {
     msg.className = 'err'; msg.textContent = 'Błąd: ' + e.message;

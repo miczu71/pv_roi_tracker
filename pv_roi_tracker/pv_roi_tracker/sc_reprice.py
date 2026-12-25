@@ -8,7 +8,7 @@ Zmienia WYŁĄCZNIE `self_consumed_savings_pln`, `sc_pricing`, `battery_arbitrag
 i `battery_pricing` rekordu. Miesiąc z fakturą zachowuje kWh z rekordu (faktura jest
 ostateczna); godzinowy kształt tylko je rozkłada na strefy cenowe. Efekt baterii nie jest
 skalowany (faktura nie mówi nic o ładowaniu). Autokonsumpcja i bateria są rozstrzygane
-niezależnie.
+niezależnie. Kwoty poprawione ręcznie (tag 'manual') zostają bez zmian.
 """
 from __future__ import annotations
 
@@ -100,8 +100,12 @@ def _build(records: list, reconciled_months: set, fetch_hourly: FetchHourly,
             continue
         frozen = (r.year, r.month) in reconciled_months
         produced_h, exported_h, charge_h, discharge_h = fetch_hourly(r.year, r.month)
-        new_pln, tag, method, kwh = _reprice_record(d, frozen, produced_h, exported_h, price_at)
-        new_bat = battery_effect(produced_h, exported_h, charge_h, discharge_h, price_at)
+        if d.get('sc_pricing') == 'manual':
+            new_pln, tag, method, kwh = None, 'manual', 'manual', d.get('self_consumed_kwh')
+        else:
+            new_pln, tag, method, kwh = _reprice_record(d, frozen, produced_h, exported_h, price_at)
+        new_bat = (None if d.get('battery_pricing') == 'manual' else
+                   battery_effect(produced_h, exported_h, charge_h, discharge_h, price_at))
         old_pln = d.get('self_consumed_savings_pln')
         old_bat = d.get('battery_arbitrage_savings_pln')
         old_bat_pricing = d.get('battery_pricing')
@@ -148,6 +152,18 @@ def simulate(records: list, reconciled_months: Optional[set] = None,
     return report
 
 
+_SC_FIELDS = ('self_consumed_kwh', 'self_consumed_savings_pln', 'sc_pricing')
+_BATTERY_FIELDS = ('battery_arbitrage_savings_pln', 'battery_pricing')
+
+
+def _drop_stale(changes: dict, before: dict, now: dict) -> dict:
+    """Bez pól, których podstawa zmieniła się w pliku w trakcie pobierania (faktura, ręczna korekta)."""
+    for group in (_SC_FIELDS, _BATTERY_FIELDS):
+        if any(before.get(f) != now.get(f) for f in group):
+            changes = {k: v for k, v in changes.items() if k not in group}
+    return changes
+
+
 def _write_backup(path: Path) -> Path:
     """Kopia `<plik>.bak-<UTC z mikrosekundami>`; istniejącej kopii nigdy nie nadpisuje
     (tryb 'x', przy kolizji sufiks -1, -2, …)."""
@@ -170,6 +186,7 @@ def apply(path: Path = historic_store.DEFAULT_PATH, reconciled_months: Optional[
     """Kopia `<plik>.bak-<UTC>` PRZED zapisem, potem zapis przeliczonych rekordów.
     Wynik jak simulate() + 'backup_path'. Idempotentny."""
     doc = historic_store._load_document(path)
+    before = {(m.get('year'), m.get('month')): m for m in doc.get('months', [])}
     records = [MonthlyRecord.from_dict(m) for m in doc.get('months', [])]
     report, updates = _build(records, reconciled_months or set(),
                              fetch_hourly or _default_fetch_hourly, price_at, roi_kwargs or {})
@@ -181,10 +198,18 @@ def apply(path: Path = historic_store.DEFAULT_PATH, reconciled_months: Optional[
     # Pobieranie godzinowe jest wolne — przed zapisem czytamy dokument ponownie i nakładamy
     # tylko przeliczone pola, żeby nie nadpisać zmian zapisanych w międzyczasie (faktura, zamknięcie miesiąca).
     doc = historic_store._load_document(path)
+    skipped: list = []
     for m in doc.get('months', []):
-        changes = updates.get((m.get('year'), m.get('month')), {})
-        m.update(_without_tag_downgrade(changes, m.get('sc_pricing')))
+        key = (m.get('year'), m.get('month'))
+        changes = updates.get(key, {})
+        fresh = _drop_stale(changes, before.get(key, {}), m)
+        if fresh != changes:
+            skipped.append(f'{key[0]}-{key[1]:02d}')
+        m.update(fresh)
     historic_store._save_document(doc, path)
     logger.info('sc_reprice applied: %d month(s), backup %s', len(report['months']), backup_path)
+    if skipped:
+        logger.warning('sc_reprice: rekord zmienił się w trakcie przeliczania, pominięto: %s', ', '.join(skipped))
+    report['skipped_changed'] = skipped
     report['backup_path'] = str(backup_path) if backup_path else None
     return report

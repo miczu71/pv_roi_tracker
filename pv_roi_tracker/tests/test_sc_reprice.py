@@ -272,9 +272,55 @@ def test_apply_keeps_values_changed_meanwhile_when_nothing_recomputed(tmp_path):
     assert saved['battery_arbitrage_savings_pln'] == 45.0
 
 
-def test_manual_battery_patch_clears_pricing_tag(tmp_path):
+def test_manual_battery_patch_sets_manual_tag(tmp_path):
     path = tmp_path / 'historic.json'
     historic_store.save([_bat_rec(pricing='hourly')], path)
     historic_store.patch_month_field(2026, 6, 'battery_arbitrage_savings_pln', 1.0, path)
     saved = json.loads(path.read_text())['months'][0]
-    assert saved['battery_pricing'] is None
+    assert saved['battery_pricing'] == 'manual'
+
+
+def test_manual_values_survive_reprice(tmp_path):
+    path = tmp_path / 'historic.json'
+    historic_store.save([_bat_rec(pricing='hourly')], path)
+    historic_store.patch_month_field(2026, 6, 'self_consumed_savings_pln', 123.0, path)
+    historic_store.patch_month_field(2026, 6, 'battery_arbitrage_savings_pln', 45.0, path)
+    before = json.loads(path.read_text())['months'][0]
+    rep = sc_reprice.apply(path, fetch_hourly=_fetch_bat, price_at=_price)
+    assert json.loads(path.read_text())['months'][0] == before
+    m = _by_ym(rep)['2026-06']
+    assert (m['method'], m['new_pln'], m['new_battery_pln']) == ('manual', 123.0, 45.0)
+    assert (m['new_battery_pricing'], m['delta_pln']) == ('manual', 0.0)
+
+
+def test_manual_self_consumption_does_not_block_battery(tmp_path):
+    path = tmp_path / 'historic.json'
+    historic_store.save([_bat_rec()], path)
+    historic_store.patch_month_field(2026, 6, 'self_consumed_savings_pln', 123.0, path)
+    sc_reprice.apply(path, fetch_hourly=_fetch_bat, price_at=_price)
+    saved = json.loads(path.read_text())['months'][0]
+    assert (saved['self_consumed_savings_pln'], saved['sc_pricing']) == (123.0, 'manual')
+    assert (saved['battery_arbitrage_savings_pln'], saved['battery_pricing']) == (2.0, 'hourly')
+
+
+def test_apply_skips_values_changed_during_fetch(tmp_path):
+    path = tmp_path / 'historic.json'
+    historic_store.save([_bat_rec()], path)
+
+    def fetch(y, m):
+        doc = json.loads(path.read_text())
+        doc['months'][0].update(self_consumed_kwh=5.0, self_consumed_savings_pln=25.0)  # faktura w trakcie
+        path.write_text(json.dumps(doc))
+        return _fetch_bat(y, m)
+
+    rep = sc_reprice.apply(path, fetch_hourly=fetch, price_at=_price)
+    saved = json.loads(path.read_text())['months'][0]
+    assert (saved['self_consumed_kwh'], saved['self_consumed_savings_pln']) == (5.0, 25.0)
+    assert saved['battery_arbitrage_savings_pln'] == 2.0
+    assert rep['skipped_changed'] == ['2026-06']
+
+
+def test_apply_without_concurrent_change_reports_nothing_skipped(tmp_path):
+    path = tmp_path / 'historic.json'
+    historic_store.save([_bat_rec()], path)
+    assert sc_reprice.apply(path, fetch_hourly=_fetch_bat, price_at=_price)['skipped_changed'] == []

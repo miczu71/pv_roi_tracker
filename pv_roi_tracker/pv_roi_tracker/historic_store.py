@@ -284,7 +284,9 @@ def patch_month_field(
     def _apply(m: dict) -> None:
         m[field] = value
         if field == 'battery_arbitrage_savings_pln':
-            m['battery_pricing'] = None  # ręczna wartość nie pochodzi z żadnej wyceny
+            m['battery_pricing'] = 'manual'  # przeliczenie historii nie rusza ręcznych kwot
+        elif field == 'self_consumed_savings_pln':
+            m['sc_pricing'] = 'manual'
         # Ręczna korekta zakupu unieważnia podział na strefy (UI wraca do szczyt/poza).
         if field in ('purchased_kwh', 'purchased_kwh_peak', 'purchased_kwh_offpeak'):
             m['purchased_kwh_zones'] = None
@@ -367,7 +369,7 @@ def reconcile_invoice(
             sc = max(0.0, produced - data.exported_kwh)
             m['self_consumed_kwh'] = round(sc, 3)
             buy = m.get('buy_price_pln_kwh')
-            if (m.get('sc_pricing') == 'hourly_zone'
+            if (m.get('sc_pricing') in ('hourly_zone', 'manual')
                     and isinstance(old_sc, (int, float)) and isinstance(old_pln, (int, float))
                     and old_sc > 0):
                 m['self_consumed_savings_pln'] = round(old_pln * sc / old_sc, 2)
