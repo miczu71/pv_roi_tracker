@@ -12,7 +12,7 @@ wyliczenia godzinowego o ok. 1%). Błędne są wskaźniki pochodne, a dane CPI s
 | 5 | Energia z baterii wyceniana ceną godziny ładowania, nie zużycia; arbitraż jedną stawką | E2 |
 | 6 | NPV/IRR: pominięty miesiąc uruchomienia, bieżący liczony jako 0 | E1 |
 
-## E1 — wskaźniki (cel ok. 40 min) — ZROBIONE 25.12.2026 (1839 passed, 23 skipped; verifier: ACCEPT)
+## E1 — wskaźniki (cel ok. 40 min) — ZROBIONE 25.12.2026 (1839 passed, 23 skipped; verifier: ACCEPT; commit E1 lokalnie w `main`, bez pusha do wydania)
 Plan: `PLAN_REVIEW_1_1_0_E1.md`. Rollback: revert commitu; plik `/data/cpi_history.json` zostaje czytelny dla 1.0.0.
 
 ## E2 — bateria godzinowo (cel ok. 60 min)
