@@ -76,7 +76,7 @@ class MonthlyRecord:
     # Składniki korzyści z baterii (sc_pricing.battery_parts); NIE wchodzą do oszczędności ani ROI.
     battery_discharge_value_pln: Optional[float] = None
     battery_grid_charge_pln: Optional[float] = None
-    battery_pv_charge_kwh: Optional[float] = None
+    battery_forgone_export_kwh: Optional[float] = None
 
     def key(self) -> tuple[int, int]:
         return (self.year, self.month)
@@ -90,12 +90,12 @@ class MonthlyRecord:
         return cls(**{k: v for k, v in d.items() if k in known})
 
 
-BATTERY_PARTS_FIELDS = ('battery_discharge_value_pln', 'battery_grid_charge_pln', 'battery_pv_charge_kwh')
+BATTERY_PARTS_FIELDS = ('battery_discharge_value_pln', 'battery_grid_charge_pln', 'battery_forgone_export_kwh')
 
 
 def battery_benefit(r: MonthlyRecord) -> Optional[float]:
     """Korzyść z baterii względem sprzedaży zmagazynowanej nadwyżki po RCEm; None gdy brak danych."""
-    value, grid, pv_kwh = (getattr(r, f) for f in BATTERY_PARTS_FIELDS)
-    if None in (value, grid, pv_kwh, r.feedin_price_pln_kwh):
+    value, grid, forgone_kwh = (getattr(r, f) for f in BATTERY_PARTS_FIELDS)
+    if None in (value, grid, forgone_kwh, r.feedin_price_pln_kwh):
         return None
-    return round(value - grid - pv_kwh * r.feedin_price_pln_kwh, 2)
+    return round(value - grid - forgone_kwh * r.feedin_price_pln_kwh, 2)

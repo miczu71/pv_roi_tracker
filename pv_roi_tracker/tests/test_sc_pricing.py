@@ -171,14 +171,21 @@ def test_battery_parts_none_on_missing_role_or_price():
 
 def test_battery_benefit_subtracts_forgone_export_revenue():
     rec = MonthlyRecord(2026, 6, battery_discharge_value_pln=100.0, battery_grid_charge_pln=5.0,
-                        battery_pv_charge_kwh=150.0, feedin_price_pln_kwh=0.3)
+                        battery_forgone_export_kwh=150.0, feedin_price_pln_kwh=0.3)
     assert battery_benefit(rec) == 50.0
 
 
 @pytest.mark.parametrize('missing', ['battery_discharge_value_pln', 'battery_grid_charge_pln',
-                                     'battery_pv_charge_kwh', 'feedin_price_pln_kwh'])
+                                     'battery_forgone_export_kwh', 'feedin_price_pln_kwh'])
 def test_battery_benefit_none_without_any_input(missing):
     fields = dict(battery_discharge_value_pln=100.0, battery_grid_charge_pln=5.0,
-                  battery_pv_charge_kwh=150.0, feedin_price_pln_kwh=0.3)
+                  battery_forgone_export_kwh=150.0, feedin_price_pln_kwh=0.3)
     fields[missing] = None
     assert battery_benefit(MonthlyRecord(2026, 6, **fields)) is None
+
+
+def test_battery_parts_export_from_battery_not_valued_at_purchase_price():
+    price_at, _ = _price_map({_C: 1.0, _E: 1.0})
+    value, grid, forgone = battery_parts({_C: 5.0, _E: 0.0}, {_C: 0.0, _E: 2.0},
+                                         {_C: 5.0}, {_E: 3.0}, price_at)
+    assert (value, grid, forgone) == (1.0, 0.0, 3.0)

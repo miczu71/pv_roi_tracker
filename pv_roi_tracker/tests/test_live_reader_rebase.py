@@ -797,3 +797,10 @@ def test_build_record_negative_battery_effect_is_kept():
             peak=1.0, offpeak=2.0, arb_kwh=5.0, rcem_price=0.35, battery_savings_pln=-3.5)
     assert rec.battery_arbitrage_savings_pln == -3.5
     assert rec.battery_pricing == 'hourly'
+
+
+def test_build_record_stores_battery_parts_in_matching_fields():
+    with patch.object(lr, '_get_state', side_effect=lambda eid: None):
+        rec = lr._build_record(2026, 7, 100.0, 40.0, None, None, None, 0.4, parts=(9.0, 1.0, 5.0))
+    assert (rec.battery_discharge_value_pln, rec.battery_grid_charge_pln,
+            rec.battery_forgone_export_kwh) == (9.0, 1.0, 5.0)

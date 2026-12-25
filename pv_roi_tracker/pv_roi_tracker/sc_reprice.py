@@ -5,7 +5,8 @@ Dwa kroki wzorem rebase.py — nic nie jest zapisane, dopóki nie zawoła się a
   apply()    — kopia historic.json (*.bak-<UTC>), potem zapis.
 
 Zmienia WYŁĄCZNIE `self_consumed_savings_pln`, `sc_pricing`, `battery_arbitrage_savings_pln`
-i `battery_pricing` rekordu. Miesiąc z fakturą zachowuje kWh z rekordu (faktura jest
+i `battery_pricing` rekordu oraz składniki korzyści z baterii
+(BATTERY_PARTS_FIELDS, także przy ręcznej kwocie efektu). Miesiąc z fakturą zachowuje kWh z rekordu (faktura jest
 ostateczna); godzinowy kształt tylko je rozkłada na strefy cenowe. Efekt baterii nie jest
 skalowany (faktura nie mówi nic o ładowaniu). Autokonsumpcja i bateria są rozstrzygane
 niezależnie. Kwoty poprawione ręcznie (tag 'manual') zostają bez zmian.

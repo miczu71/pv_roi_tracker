@@ -587,7 +587,7 @@ def api_data():
             pass
 
     benefits = [x['battery_benefit'] for x in records_out if x['battery_benefit'] is not None]
-    benefits_12m = [x['battery_benefit'] for x in records_out[-12:] if x['battery_benefit'] is not None]
+    benefits_12m = benefits[-12:]  # ostatnie 12 miesięcy z danymi (bieżący zwykle bez RCEm)
 
     return jsonify({
         'status': 'ok',

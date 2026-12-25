@@ -358,15 +358,15 @@ def test_apply_stores_battery_parts_even_for_manual_battery(tmp_path):
     sc_reprice.apply(path, fetch_hourly=_fetch_parts, price_at=_price)
     m = json.loads(path.read_text())['months'][0]
     assert m['battery_arbitrage_savings_pln'] == 7.0
-    assert m['battery_pv_charge_kwh'] == 2.0
+    assert m['battery_forgone_export_kwh'] == 2.0
     assert m['battery_grid_charge_pln'] == 0.0
 
 
 def test_replace_month_keeps_battery_parts_when_hourly_data_missing(tmp_path):
     path = tmp_path / 'historic.json'
     old = _rec(sc=10.0)
-    old.battery_discharge_value_pln, old.battery_grid_charge_pln, old.battery_pv_charge_kwh = 9.0, 1.0, 5.0
+    old.battery_discharge_value_pln, old.battery_grid_charge_pln, old.battery_forgone_export_kwh = 9.0, 1.0, 5.0
     historic_store.save([old], path)
     historic_store.replace_month(_rec(sc=11.0), path)
     m = json.loads(path.read_text())['months'][0]
-    assert (m['battery_discharge_value_pln'], m['battery_grid_charge_pln'], m['battery_pv_charge_kwh']) == (9.0, 1.0, 5.0)
+    assert (m['battery_discharge_value_pln'], m['battery_grid_charge_pln'], m['battery_forgone_export_kwh']) == (9.0, 1.0, 5.0)

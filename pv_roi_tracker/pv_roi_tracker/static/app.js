@@ -177,7 +177,7 @@ function renderCards(s) {
     { lbl: 'Splata', val: s.payback_date || '—', sub: (s.years_to_payback != null ? 'za ' + num(s.years_to_payback, 1) + ' lat' : '') + (s.payback_date_p10 && s.payback_date_p90 ? '  •  P10: ' + s.payback_date_p10.slice(0,7) + '  P90: ' + s.payback_date_p90.slice(0,7) : '') },
     { lbl: 'Produkcja lacznie', val: kwh(s.total_produced_kwh),   sub: 'uzysk ' + num(s.specific_yield, 0) + ' kWh/kWp' },
     bat !== 0 ? { lbl: 'Efekt baterii', val: pln(bat, 2), sub: 'różnica cen ładowania i rozładowania; ujemny nie oznacza, że bateria przynosi stratę', cls: batCls } : null,
-    s.battery_benefit != null ? { lbl: 'Korzyść z baterii', val: pln(s.battery_benefit, 2), sub: 'wobec sprzedaży nadwyżki (' + s.battery_benefit_months + ' mies.' + (s.battery_benefit_12m != null ? '; ost. 12: ' + pln(s.battery_benefit_12m) : '') + '), poza sumą ROI', cls: s.battery_benefit > 0 ? 'c-green' : '' } : null,
+    s.battery_benefit != null ? { lbl: 'Korzyść z baterii', val: pln(s.battery_benefit, 2), sub: 'wobec sprzedaży nadwyżki (' + s.battery_benefit_months + ' mies.' + (s.battery_benefit_12m != null ? '; ost. 12 z danymi: ' + pln(s.battery_benefit_12m) : '') + '), poza sumą ROI', cls: s.battery_benefit > 0 ? 'c-green' : '' } : null,
     bat !== 0 && s.total_savings > 0 ? { lbl: 'Udział baterii', val: pct(bat / s.total_savings * 100), sub: 'bateria w łącznych oszczędnościach', cls: batCls } : null,
     s.best_month  ? { lbl: 'Najlepszy miesiac',  val: pln(s.best_month.savings),  sub: s.best_month.label,  cls: 'c-green' } : null,
     s.worst_month ? { lbl: 'Najslabszy miesiac', val: pln(s.worst_month.savings), sub: s.worst_month.label } : null,
@@ -365,7 +365,7 @@ function renderProdChart(records) {
 
 /* -- Battery effect chart -- */
 function renderArbitrageChart(records) {
-  const recent = records.filter(r => r.battery_arbitrage_savings != null).slice(-24);
+  const recent = records.filter(r => r.battery_arbitrage_savings != null || r.battery_benefit != null).slice(-24);
   const labels = recent.map(r => r.month_label);
   const values = recent.map(r => r.battery_arbitrage_savings || 0);
   const ctx = document.getElementById('arbitrageChart').getContext('2d');
@@ -3668,7 +3668,7 @@ const _DOCS_HTML = `
 <h2>Wzór ROI</h2>
 <table><thead><tr><th>Składnik</th><th>Formuła</th></tr></thead><tbody>
 <tr><td>Status</td><td><code>dofinansowanie + (autokonsumpcja + odsprzedaż + efekt baterii)</code></td></tr>
-<tr><td>Korzyść z baterii (poza ROI)</td><td><code>rozładowanie × cena godziny − doładowanie z sieci × cena godziny − ładowanie z PV × RCEm</code>; przy ładowaniu mieszanym najpierw liczone jest PV (przybliżenie)</td></tr>
+<tr><td>Korzyść z baterii (poza ROI)</td><td><code>rozładowanie × cena godziny − doładowanie z sieci × cena godziny − (ładowanie z PV − oddane do sieci) × RCEm</code>; przy ładowaniu mieszanym najpierw liczone jest PV (przybliżenie)</td></tr>
 <tr><td>ROI %</td><td><code>status / koszt_brutto × 100</code></td></tr>
 <tr><td>Pozostało do spłaty</td><td><code>max(0, koszt_brutto − status)</code></td></tr>
 <tr><td>Miesięcy do spłaty</td><td><code>pozostało / średnie_miesięczne_oszczędności</code></td></tr>

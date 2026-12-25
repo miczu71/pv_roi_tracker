@@ -61,9 +61,10 @@ def battery_parts(
     discharge_h: dict,
     price_at: Callable[[str], Optional[float]],
 ) -> Optional[tuple]:
-    """(PLN wartość rozładowania, PLN doładowanie z sieci, kWh ładowania z PV) albo None
-    w tych samych sytuacjach co battery_effect. W godzinie z ładowaniem mieszanym najpierw
-    liczone jest PV: min(ładowanie, max(0, produkcja − eksport)). Składniki battery_benefit."""
+    """(PLN wartość rozładowania do domu, PLN doładowanie z sieci, kWh niesprzedane) albo None.
+    W godzinie z ładowaniem mieszanym najpierw liczone jest PV: min(ładowanie, max(0, produkcja −
+    eksport)). Rozładowanie do sieci (eksport ponad produkcję) nie ma wartości po cenie zakupu —
+    odejmuje się od kWh niesprzedanych (ładowanie z PV − eksport z baterii; może być ujemne)."""
     if _incomplete_role({'produkcja': produced_h, 'eksport': exported_h,
                          'ładowanie': charge_h, 'rozładowanie': discharge_h}):
         return None
@@ -73,11 +74,14 @@ def battery_parts(
         from_pv = min(charge, max(0.0, produced_h.get(hour, 0.0) - exported_h.get(hour, 0.0)))
         from_grid = charge - from_pv
         discharge = discharge_h.get(hour, 0.0)
-        pv_kwh += from_pv
+        to_grid = min(discharge, max(0.0, exported_h.get(hour, 0.0) - produced_h.get(hour, 0.0)))
+        discharge -= to_grid
+        pv_kwh += from_pv - to_grid
         if discharge <= 1e-9 and from_grid <= 1e-9:
             continue
         price = price_at(hour)
         if price is None:
+            logger.warning('battery_parts: brak ceny dla godziny %s — bez korzyści z baterii', hour)
             return None
         value += discharge * price
         grid += from_grid * price

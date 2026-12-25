@@ -120,6 +120,12 @@ division (`remaining / monthly_avg_savings`) that disagreed with
 `payback_date` by up to a couple of months on real data — two sensors giving
 different answers to "when do I break even?" (see `docs/AUDIT_2026_08_10.md`).
 
+### Battery benefit (informational, since 1.2.0)
+
+`value of discharge used at home × hour price − grid charging × hour price − (PV charging − battery export) × RCEm`.
+It answers whether storing the surplus beats selling it. It is **not** part of savings or ROI and has no MQTT sensor.
+Shown as a tile, a monthly table column and a chart series; months without full hourly data or RCEm show "—".
+
 ## Sensors published (MQTT discovery)
 
 All sensors appear under one device **PV ROI Tracker** in HA Settings → Devices.

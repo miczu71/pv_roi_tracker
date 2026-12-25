@@ -229,6 +229,8 @@ def replace_month(record: MonthlyRecord, path: Path = DEFAULT_PATH,
             for part in BATTERY_PARTS_FIELDS:
                 if new_dict.get(part) is None and m.get(part) is not None:
                     new_dict[part] = m[part]
+                    logger.warning('replace_month: %d-%02d — %s zostaje z poprzedniego zapisu',
+                                   record.year, record.month, part)
             months[i] = new_dict
             _save_document(doc, path)
             logger.info('replace_month: nadpisano %d-%02d w historic.json', record.year, record.month)
