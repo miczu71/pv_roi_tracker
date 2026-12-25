@@ -15,7 +15,7 @@ from typing import Optional
 
 from . import tariff_battery, tariff_grid_charge, tariff_history, tariff_invoice_check
 from .battery_store import _atomic_write
-from .tariff_catalog import TariffSettings
+from .tariff_catalog import TariffSettings, period_for
 from .tariff_module import TariffModule
 from .tariff_sim import ALL_TARIFFS as TARIFFS, simulate_range
 
@@ -181,6 +181,17 @@ def _reconcile(months: dict, invoices: dict, periods: Optional[list] = None) -> 
     return out
 
 
+def _tariff_notes(catalog: dict) -> list:
+    """Uwagi o taryfach z okresów katalogu (po rozwinięciu `inherits`), od najstarszego."""
+    out = []
+    for entry in catalog['periods']:
+        period = period_for(catalog, date.fromisoformat(entry['valid_from']))
+        for tariff, note in (period.get('tariff_notes') or {}).items():
+            out.append({'tariff': tariff, 'from': entry['valid_from'], 'to': entry['valid_to'],
+                        'note': note})
+    return sorted(out, key=lambda n: n['from'])
+
+
 def compute_payload(import_by_hour: dict, catalog: dict, settings: Optional[TariffSettings],
                     rdn: Optional[dict], kompas: Optional[dict], invoices: Optional[dict],
                     today: date, from_ym: str = '2024-12', hours: Optional[dict] = None,
@@ -259,6 +270,7 @@ def compute_payload(import_by_hour: dict, catalog: dict, settings: Optional[Tari
         'baseline_tariff': baseline,
         'from': from_ym, 'to': to_ym, 'catalog_ends': catalog_ends,
         'tariffs': list(TARIFFS),
+        'tariff_notes': _tariff_notes(catalog),
         'months': months,
         'current_month': {'ym': to_ym, 'gross': current},
         'last12': {'from': l12_from, 'to': l12_to, 'gross': gross, 'net': net,

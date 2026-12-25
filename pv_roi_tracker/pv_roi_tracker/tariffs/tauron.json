@@ -201,6 +201,7 @@
       "inherits": "2026-10-01",
       "override": {
         "sources": ["I", "J"],
+        "tariff_notes": {"G13s": "cena energii i opłata handlowa z 2026, brak cennika 2027"},
         "dist_var_net": {
           "G11": {"all": 0.2360},
           "G12": {"day": 0.2758, "night": 0.0524},

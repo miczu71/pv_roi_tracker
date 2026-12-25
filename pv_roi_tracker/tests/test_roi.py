@@ -703,3 +703,102 @@ def test_forecast_lifetime_roi_pct_matches_cumulative_return_over_gross():
     last = out['years'][-1]
     assert last['cumulative_roi_pct_p50'] == pytest.approx(
         last['cumulative_return_p50'] / gross * 100.0, abs=0.01)
+
+
+# ── Koszty wymiany baterii i falownika ───────────────────────────────────────
+
+_RTODAY = date(2026, 7, 25)
+
+
+def _rrecords():
+    """46 miesięcy przed _RTODAY — uruchomienie 2022-09."""
+    return _steady_history(46, _RTODAY, savings=250.0, feedin=60.0)
+
+
+def _rcalc(**kw):
+    return calculate(_rrecords(), today=_RTODAY, gross_investment=51_900.0,
+                     subsidy=28_714.0, **kw)
+
+
+def _rindex(year):
+    return (year - 2022) * 12 + 1 - 9
+
+
+def test_replacements_empty_identical_to_default():
+    base = _rcalc()
+    assert _rcalc(replacements=()) == base
+    assert base.replacements_applied == [] and base.replacements_ignored == []
+
+
+def test_replacement_lowers_npv_by_discounted_cost_and_irr():
+    base = _rcalc(discount_rate=0.04)
+    r = _rcalc(discount_rate=0.04, replacements=[(2035, 8000.0)])
+    assert base.npv - r.npv == pytest.approx(8000.0 / (1 + 0.04 / 12) ** _rindex(2035), abs=0.02)
+    assert r.irr_pct < base.irr_pct
+    assert r.replacements_applied == [{'year': 2035, 'cost': 8000.0}]
+    assert r.replacements_ignored == []
+    for name in ('roi_pct', 'total_savings', 'total_return', 'payback_date',
+                 'payback_date_p10', 'payback_date_p90', 'months_to_payback'):
+        assert getattr(r, name) == getattr(base, name), name
+
+
+def test_replacements_in_same_year_add_up():
+    base = _rcalc()
+    both = _rcalc(replacements=[(2035, 3000.0), (2035, 5000.0)])
+    one = _rcalc(replacements=[(2035, 8000.0)])
+    assert both.npv == pytest.approx(one.npv, abs=0.01)
+    assert both.npv < base.npv
+    assert len(both.replacements_applied) == 2
+
+
+def test_replacement_in_past_year_after_commissioning_counts():
+    base = _rcalc(discount_rate=0.04)
+    r = _rcalc(discount_rate=0.04, replacements=[(2024, 1000.0)])
+    assert base.npv - r.npv == pytest.approx(1000.0 / (1 + 0.04 / 12) ** _rindex(2024), abs=0.02)
+    assert r.replacements_applied == [{'year': 2024, 'cost': 1000.0}]
+
+
+@pytest.mark.parametrize('year', [2022, 2021, 2060])
+def test_replacement_outside_horizon_is_ignored(year):
+    base = _rcalc()
+    r = _rcalc(replacements=[(year, 8000.0)])
+    assert r.npv == base.npv and r.irr_pct == base.irr_pct
+    assert r.replacements_applied == []
+    assert r.replacements_ignored == [{'year': year, 'cost': 8000.0}]
+
+
+def test_replacements_without_commissioning_date_are_empty():
+    r = calculate([], replacements=[(2035, 8000.0)])
+    assert r.replacements_applied == [] and r.replacements_ignored == []
+
+
+@pytest.mark.parametrize('cost', [1e6, 1e9, 1e15, 1e300])
+@pytest.mark.parametrize('year', [2023, 2030, 2047])
+def test_huge_replacement_cost_never_raises(cost, year):
+    r = _rcalc(replacements=[(year, cost)])
+    assert r.irr_pct is None or isinstance(r.irr_pct, float)
+
+
+@pytest.mark.parametrize('cashflows', [
+    [-1.0, 1e300, -1e308],      # przepełnienie
+    [-100.0, 1.0, -1e12],       # krok Newtona poza dziedzinę
+    [-100.0, 200.0, -100.0],    # pochodna bliska zera
+    [-20000.0] + [10.0] * 49 + [-9990.0] + [10.0] * 250,        # OverflowError w iteracji
+    [-20000.0] + [300.0] * 149 + [-999999700.0] + [300.0] * 150,  # ZeroDivisionError w iteracji
+])
+def test_irr_degenerate_cashflows_return_number_or_none(cashflows):
+    from pv_roi_tracker.roi import _irr
+    r = _irr(cashflows)
+    assert r is None or r > -1.0
+
+
+def test_forecast_lifetime_replacement_lowers_all_bands_from_year():
+    from pv_roi_tracker.roi import forecast_lifetime
+    kw = dict(today=_RTODAY, gross_investment=51_900.0, subsidy=28_714.0)
+    base = forecast_lifetime(_rrecords(), **kw)
+    assert forecast_lifetime(_rrecords(), replacements=(), **kw) == base
+    out = forecast_lifetime(_rrecords(), replacements=[(2035, 8000.0)], **kw)
+    for before, after in zip(base['years'], out['years']):
+        diff = 8000.0 if before['calendar_year'] >= 2035 else 0.0
+        for k in ('cumulative_return_p10', 'cumulative_return_p50', 'cumulative_return_p90'):
+            assert before[k] - after[k] == pytest.approx(diff, abs=0.02)

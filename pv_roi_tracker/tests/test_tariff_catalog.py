@@ -384,3 +384,11 @@ def test_period_for_lista_korekt_z_datami():
     ovs2 = [{'from': '2028-01-01', 'to': None, 'patch': {'energy_net': {'G13': {'other': 0.7}}}}]
     assert tc.period_for_assumed(cat, date(2028, 1, 4), ovs2)[0]['energy_net']['G13']['other'] == 0.7
     assert tc.period_for_assumed(cat, date(2026, 12, 4), ovs2)[0]['energy_net']['G13']['other'] == base
+
+
+def test_g13s_2027_oznaczony_bez_zmiany_stawek(cat):
+    old = period_for(cat, date(2026, 12, 31))
+    new = period_for(cat, date(2027, 1, 1))
+    assert new['tariff_notes'] == {'G13s': 'cena energii i opłata handlowa z 2026, brak cennika 2027'}
+    assert 'tariff_notes' not in old
+    assert new['energy_net']['G13s'] == old['energy_net']['G13s']

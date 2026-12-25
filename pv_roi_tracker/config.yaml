@@ -33,6 +33,10 @@ options:
   comparison_yield_rate: 0.055
   asset_lifetime_years: 25.0
   panel_degradation_pct_year: 0.5
+  battery_replacement_cost: 0.0
+  battery_replacement_year: 0
+  inverter_replacement_cost: 0.0
+  inverter_replacement_year: 0
   battery_roundtrip_efficiency: 0.92
   monthly_notify: true
   payment_reminders: true
@@ -64,6 +68,10 @@ schema:
   comparison_yield_rate: float
   asset_lifetime_years: float
   panel_degradation_pct_year: float
+  battery_replacement_cost: float(0,)?
+  battery_replacement_year: int(0,2100)?
+  inverter_replacement_cost: float(0,)?
+  inverter_replacement_year: int(0,2100)?
   battery_roundtrip_efficiency: float
   monthly_notify: bool
   payment_reminders: bool?

@@ -78,9 +78,31 @@ TARIFF_GUARD_PATH = Path(os.environ.get('TARIFF_GUARD_PATH', '/data/tariff_guard
 CURRENT_TARIFF_OVERRIDE = os.environ.get('CURRENT_TARIFF_OVERRIDE', '')
 ASSET_LIFETIME_YEARS       = float(os.environ.get('ASSET_LIFETIME_YEARS', '25.0'))
 PANEL_DEGRADATION_PCT_YEAR = float(os.environ.get('PANEL_DEGRADATION_PCT_YEAR', '0.5'))
+BATTERY_REPLACEMENT_COST   = float(os.environ.get('BATTERY_REPLACEMENT_COST', '0'))
+BATTERY_REPLACEMENT_YEAR   = int(os.environ.get('BATTERY_REPLACEMENT_YEAR', '0'))
+INVERTER_REPLACEMENT_COST  = float(os.environ.get('INVERTER_REPLACEMENT_COST', '0'))
+INVERTER_REPLACEMENT_YEAR  = int(os.environ.get('INVERTER_REPLACEMENT_YEAR', '0'))
 
 
 # ── Pure helpers (module-level so they're unit-testable without booting main()) ──
+
+def replacement_costs(items) -> list:
+    """Krotki (nazwa, koszt, rok) → lista (rok, koszt) dla roi. Pozycja wymaga kosztu i
+    roku > 0; podane tylko jedno z nich to ostrzeżenie i pominięcie."""
+    out = []
+    for name, cost, year in items:
+        if cost > 0 and year > 0:
+            out.append((year, cost))
+        elif cost > 0 or year > 0:
+            logger.warning('Koszt wymiany (%s) pominięty: podaj i koszt, i rok', name)
+    return out
+
+
+REPLACEMENTS = replacement_costs([
+    ('bateria', BATTERY_REPLACEMENT_COST, BATTERY_REPLACEMENT_YEAR),
+    ('falownik', INVERTER_REPLACEMENT_COST, INVERTER_REPLACEMENT_YEAR),
+])
+
 
 def previous_month(today) -> tuple:
     """Poprzedni miesiąc kalendarzowy względem `today` (obsługuje zawijanie stycznia)."""
@@ -721,7 +743,8 @@ def main() -> None:
                    system_kwp=SYSTEM_KWP, discount_rate=DISCOUNT_RATE,
                    inflation=INFLATION_RATE, comparison_yield=COMPARISON_YIELD,
                    co2_factor=CO2_FACTOR, asset_lifetime_years=ASSET_LIFETIME_YEARS,
-                   panel_degradation_pct_year=PANEL_DEGRADATION_PCT_YEAR)
+                   panel_degradation_pct_year=PANEL_DEGRADATION_PCT_YEAR,
+                   replacements=REPLACEMENTS)
 
     def _rebase_fetch_month(y: int, m: int):
         return live_reader.read_month_from_statistics(y, m, price_at=_sc_price_at())
@@ -1679,16 +1702,7 @@ def main() -> None:
                 _last_current['record'] = None
                 _last_current['key'] = None
             all_records = concat.concat(historic, current)
-            result = roi.calculate(all_records,
-                                   gross_investment=GROSS_INVESTMENT,
-                                   subsidy=SUBSIDY,
-                                   system_kwp=SYSTEM_KWP,
-                                   discount_rate=DISCOUNT_RATE,
-                                   inflation=INFLATION_RATE,
-                                   comparison_yield=COMPARISON_YIELD,
-                                   co2_factor=CO2_FACTOR,
-                                   asset_lifetime_years=ASSET_LIFETIME_YEARS,
-                                   panel_degradation_pct_year=PANEL_DEGRADATION_PCT_YEAR)
+            result = roi.calculate(all_records, **_roi_kwargs())
 
             # --- Cross-family produkcji: jedyny realny sygnał w tym kodzie ---
             # produced_kwh (rodzina Energy Dashboard) vs cross_family_produced_kwh
@@ -1795,6 +1809,7 @@ def main() -> None:
                     system_kwp=SYSTEM_KWP, discount_rate=DISCOUNT_RATE,
                     asset_lifetime_years=ASSET_LIFETIME_YEARS,
                     panel_degradation_pct_year=PANEL_DEGRADATION_PCT_YEAR,
+                    replacements=REPLACEMENTS,
                 )
                 _web.update_lifetime_forecast(lifetime_forecast)
                 _record_job('lifetime_forecast', True)

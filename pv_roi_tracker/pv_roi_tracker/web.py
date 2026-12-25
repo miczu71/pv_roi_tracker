@@ -632,6 +632,8 @@ def api_data():
             'real_roi_pct': result.real_roi_pct,
             'npv': result.npv,
             'irr_pct': result.irr_pct,
+            'replacements_applied': result.replacements_applied,
+            'replacements_ignored': result.replacements_ignored,
             'counterfactual_bond_value': result.counterfactual_bond_value,
             'counterfactual_delta': result.counterfactual_delta,
             'inflation_source': result.inflation_source,

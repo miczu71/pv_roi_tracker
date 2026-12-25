@@ -354,6 +354,7 @@ def _build_lifetime_cashflows(
     panel_degradation_pct_year: float,
     z: float = 0.0,
     cv: float = 0.0,
+    replacements=(),
 ) -> list[float]:
     """Miesięczny wektor przepływów: -net_inv + oszczędności w miesiącu
     uruchomienia, potem rzeczywiste miesięczne oszczędności, bieżący miesiąc
@@ -365,6 +366,10 @@ def _build_lifetime_cashflows(
     sam mechanizm co _walk_payback) — ta sama definicja przepływu w obu
     miejscach z konstrukcji, nie przez koordynację dwóch kopii. Wariancja
     dotyczy wyłącznie miesięcy prognozowanych (przyszłość), nie historii.
+
+    `replacements` to pary (rok, koszt) — wymiana baterii/falownika w
+    dzisiejszych złotych, odejmowana w styczniu danego roku, bez degradacji,
+    z i cv; pozycje spoza wektora są pomijane (patrz _replacement_index).
     """
     net_inv = gross_investment - subsidy
     hist_by_ym = {(r.year, r.month): _msav(r) for r in complete}
@@ -385,7 +390,18 @@ def _build_lifetime_cashflows(
         m_sav = max((monthly_avg_savings or 0.0) * factors.get(fwd.month, 1.0) * degr * (1.0 + z * cv), 0.0)
         cfs.append(m_sav)
         fwd = fwd + relativedelta(months=1)
+    for year, cost in replacements:
+        i = _replacement_index(year, commissioning_date, len(cfs))
+        if i is not None:
+            cfs[i] -= cost
     return cfs
+
+
+def _replacement_index(year: int, commissioning_date: date, n_months: int) -> Optional[int]:
+    """Indeks stycznia roku `year` w wektorze przepływów o długości `n_months`;
+    None, gdy to nie później niż uruchomienie albo poza horyzontem."""
+    i = (year - commissioning_date.year) * 12 + 1 - commissioning_date.month
+    return i if 0 < i < n_months else None
 
 
 # ── NPV / IRR helpers ────────────────────────────────────────────────────────
@@ -395,20 +411,29 @@ def _npv(cashflows: list[float], monthly_rate: float) -> float:
 
 
 def _irr(cashflows: list[float]) -> Optional[float]:
-    """Newton's method monthly IRR. Returns monthly rate or None if not converged."""
+    """Newton's method monthly IRR. Returns monthly rate or None if not converged.
+
+    Koszt większy niż wpływy może wyprowadzić iterację poza dziedzinę (r ≤ −1)
+    albo poza zakres float — wtedy też None, nigdy wyjątek.
+    """
     if not cashflows or cashflows[0] >= 0:
         return None
     if not any(cf > 0 for cf in cashflows[1:]):
         return None
     r = 0.01  # initial guess: 1% monthly (~12% annual)
     for _ in range(100):
-        npv_v = sum(cf / (1.0 + r) ** i for i, cf in enumerate(cashflows))
-        dnpv  = sum(-i * cf / (1.0 + r) ** (i + 1) for i, cf in enumerate(cashflows))
-        if abs(dnpv) < 1e-12:
+        try:
+            npv_v = sum(cf / (1.0 + r) ** i for i, cf in enumerate(cashflows))
+            dnpv  = sum(-i * cf / (1.0 + r) ** (i + 1) for i, cf in enumerate(cashflows))
+            if abs(dnpv) < 1e-12:
+                return None
+            r_new = r - npv_v / dnpv
+        except (ZeroDivisionError, OverflowError):
             return None
-        r_new = r - npv_v / dnpv
+        if r_new <= -1.0:
+            return None
         if abs(r_new - r) < 1e-8:
-            return r_new if r_new > -1.0 else None
+            return r_new
         r = r_new
     return None
 
@@ -463,6 +488,10 @@ class RoiResult:
     # Alert „poniżej oczekiwań" — odchylenie produkcji ostatniego miesiąca (v0.27.0)
     underperformance_pct: Optional[float] = field(default=None)       # (actual−expected)/expected × 100
     underperformance_flag: str = field(default='ok')                   # 'ok' | 'uwaga'
+    # Koszty wymiany baterii/falownika: [{'year', 'cost'}]. Wchodzą tylko do NPV/IRR
+    # i prognozy wieloletniej, nigdy do spłaty, roi_pct ani total_return.
+    replacements_applied: list = field(default_factory=list)
+    replacements_ignored: list = field(default_factory=list)          # poza horyzontem / przed uruchomieniem
 
 
 # ── Main calculation ─────────────────────────────────────────────────────────
@@ -479,7 +508,13 @@ def calculate(
     co2_factor: float = CO2_FACTOR_KG_KWH,
     asset_lifetime_years: float = ASSET_LIFETIME_YEARS,
     panel_degradation_pct_year: float = PANEL_DEGRADATION_PCT_YEAR,
+    replacements=(),
 ) -> RoiResult:
+    """Wskaźniki zwrotu z rekordów miesięcznych.
+
+    `replacements` — pary (rok, koszt) wymiany baterii/falownika; obniżają NPV i
+    IRR. Spłata (_walk_payback: daty, miesiące, lata) ich nie uwzględnia.
+    """
     if today is None:
         today = date.today()
 
@@ -577,6 +612,8 @@ def calculate(
     real_total_savings = real_total_return_v = real_roi_pct_v = None
     npv_v = irr_pct_v = counterfactual_bond = counterfactual_delta = None
     cum_infl_pct = 0.0
+    repl_applied: list = []
+    repl_ignored: list = []
 
     today_ym = (today.year, today.month)
     inflation_src = _cpi.coverage_desc(today_ym)
@@ -607,7 +644,11 @@ def calculate(
         cfs = _build_lifetime_cashflows(
             complete, commissioning_date, today, monthly_avg_savings, factors,
             gross_investment, subsidy, asset_lifetime_years, panel_degradation_pct_year,
+            replacements=replacements,
         )
+        for year, cost in replacements:
+            applied = _replacement_index(year, commissioning_date, len(cfs)) is not None
+            (repl_applied if applied else repl_ignored).append({'year': year, 'cost': cost})
 
         monthly_disc = discount_rate / 12.0
         npv_v = round(_npv(cfs, monthly_disc), 2)
@@ -665,6 +706,8 @@ def calculate(
         yoy_yield_delta_pct=yoy_delta,
         underperformance_pct=underperf_pct,
         underperformance_flag=underperf_flag,
+        replacements_applied=repl_applied,
+        replacements_ignored=repl_ignored,
     )
 
 
@@ -679,6 +722,7 @@ def forecast_lifetime(
     discount_rate: float = 0.04,
     asset_lifetime_years: float = ASSET_LIFETIME_YEARS,
     panel_degradation_pct_year: float = PANEL_DEGRADATION_PCT_YEAR,
+    replacements=(),
 ) -> dict:
     """Prognoza skumulowanego zwrotu (subsidy + oszczędności — ta sama wielkość
     co pole 'cumulative_return' na rekordach, patrz renderFanChart) rok po
@@ -690,6 +734,8 @@ def forecast_lifetime(
     'cumulative_return_p50', 'cumulative_return_p90',
     'cumulative_roi_pct_p50'}, ...], 'asset_lifetime_years': ...}
     'years' pusta, gdy brak wyznaczonej daty uruchomienia (za mało danych).
+    Koszty `replacements` (rok, koszt) obniżają sumę skumulowaną od danego roku
+    we wszystkich trzech wariantach.
     """
     if today is None:
         today = date.today()
@@ -698,7 +744,8 @@ def forecast_lifetime(
                        subsidy=subsidy, system_kwp=system_kwp,
                        discount_rate=discount_rate,
                        asset_lifetime_years=asset_lifetime_years,
-                       panel_degradation_pct_year=panel_degradation_pct_year)
+                       panel_degradation_pct_year=panel_degradation_pct_year,
+                       replacements=replacements)
     if result.commissioning_date is None:
         return {'years': [], 'asset_lifetime_years': asset_lifetime_years}
 
@@ -713,6 +760,7 @@ def forecast_lifetime(
             complete, result.commissioning_date, today, result.monthly_avg_savings,
             result.seasonal_factors, gross_investment, subsidy,
             asset_lifetime_years, panel_degradation_pct_year, z=z, cv=cv,
+            replacements=replacements,
         )
         running = 0.0
         cum = []

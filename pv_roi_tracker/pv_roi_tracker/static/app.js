@@ -183,7 +183,9 @@ function renderCards(s) {
     // Financial analysis
     s.real_roi_pct != null ? { lbl: 'ROI realny', val: pct(s.real_roi_pct), sub: 'w zł z daty uruchomienia, po inflacji ' + num(s.cumulative_inflation_pct, 1) + '% (' + (s.inflation_source && s.inflation_source !== 'flat fallback' ? 'GUS' : 'szacunek') + ((s.inflation_source || '').match(/, szacunek od \d{4}-\d{2}/) || [''])[0] + ')', cls: s.real_roi_pct >= 100 ? 'c-green' : 'c-blue' } : null,
     s.cumulative_inflation_pct != null ? { lbl: 'Inflacja skumulowana', val: pct(s.cumulative_inflation_pct), sub: 'od uruchomienia · ' + (s.inflation_source || 'szacunek') } : null,
-    s.npv != null ? { lbl: 'NPV @ 4%', val: pln(s.npv), sub: 'stopa dyskontowa 4%', cls: s.npv >= 0 ? 'c-green' : '' } : null,
+    s.npv != null ? { lbl: 'NPV @ 4%', val: pln(s.npv), sub: 'stopa dyskontowa 4%' +
+      ((s.replacements_applied || []).length ? ', z wymianą: ' + _replList(s.replacements_applied) : ', bez kosztów wymiany baterii i falownika') +
+      ((s.replacements_ignored || []).length ? ', poza horyzontem: ' + s.replacements_ignored.map(r => r.year).join(', ') : ''), cls: s.npv >= 0 ? 'c-green' : '' } : null,
     s.irr_pct != null ? { lbl: 'IRR', val: pct(s.irr_pct), sub: 'wewnętrzna stopa zwrotu', cls: 'c-green' } : null,
     s.counterfactual_delta != null ? { lbl: 'vs Obligacje 10Y', val: pln(s.counterfactual_delta), sub: 'gotówka z PV do dziś vs obligacja 5,5%, bez wartości instalacji', cls: s.counterfactual_delta >= 0 ? 'c-green' : '' } : null,
     { lbl: 'Zysk netto', val: pln(s.net_profit || 0), cls: (s.net_profit || 0) > 0 ? 'c-green' : '', sub: (s.net_profit || 0) > 0 ? 'ponad inwestycje brutto' : 'przed splata' },
@@ -1591,6 +1593,11 @@ function renderCpiRealChart(records) {
   });
 }
 
+// Koszty wymiany z podsumowania → "RRRR −kwota, RRRR −kwota".
+function _replList(list) {
+  return list.map(r => r.year + ' −' + pln(r.cost)).join(', ');
+}
+
 /* v0.33.0: Prognoza wieloletnia — skumulowany zwrot P10/P50/P90 do końca żywotności */
 function renderForecastTab(lf, summary) {
   const ctx = document.getElementById('forecastChart');
@@ -1604,10 +1611,11 @@ function renderForecastTab(lf, summary) {
     return;
   }
   const last = years[years.length - 1];
+  const repl = (summary && summary.replacements_applied) || [];
   if (cards) {
     const kpis = [
       { lbl: 'Horyzont prognozy', val: (lf.asset_lifetime_years || years.length) + ' lat', sub: years[0].calendar_year + '–' + last.calendar_year },
-      { lbl: 'Zwrot skumulowany P50 (koniec horyzontu)', val: pln(last.cumulative_return_p50), sub: 'ROI ' + pct(last.cumulative_roi_pct_p50), cls: 'c-green' },
+      { lbl: 'Zwrot skumulowany P50 (koniec horyzontu)', val: pln(last.cumulative_return_p50), sub: 'ROI ' + pct(last.cumulative_roi_pct_p50) + (repl.length ? ' · po kosztach wymiany: ' + _replList(repl) : ''), cls: 'c-green' },
       { lbl: 'Pasmo niepewności (koniec horyzontu)', val: pln(last.cumulative_return_p10) + ' – ' + pln(last.cumulative_return_p90), sub: 'P10 (optymistyczne) – P90 (pesymistyczne)' },
     ];
     cards.innerHTML = kpis.map(c =>
@@ -3623,7 +3631,7 @@ const _DOCS_HTML = `
 <p>Symulacja przychodów z odsprzedaży przy rozliczeniu godzinowym RCE zamiast miesięcznego RCEm: godzinowa energia eksportowana × ceny 15-min RCE z PSE. Ceny ujemne zastępowane przez 0 zł (art. 4b ustawy o OZE). Heatmapa 24h×miesiąc: kiedy eksportujesz vs kiedy ceny są wysokie lub ujemne. Rekomendacja ROZWAŻ RCE / ZOSTAŃ PRZY RCEm / NEUTRALNA po ≥3 rozliczonych miesiącach.</p>
 <p><strong>Druga karta — rekomendacja z uwzględnieniem depozytu:</strong> przejście na RCE godzinową podnosi też limit zwrotu depozytu (30% zamiast 20%). Druga karta łączy różnicę przychodu z rocznym efektem tego wyższego limitu (<code>deposit.calculate(refund_cap=0.30)</code> vs <code>0.20</code>) w jedną liczbę PLN/mies. — te same progi ±10 PLN co rekomendacja podstawowa, ale osobno, bo opiera się na dodatkowym założeniu (przyszłe zwroty depozytu).</p>
 <h3>📈 Prognoza 25 lat</h3>
-<p>Skumulowany zwrot (subsydium + oszczędności) rok po roku do końca zakładanej żywotności instalacji (<code>asset_lifetime_years</code>, domyślnie 25 lat), z pasmem niepewności P10/P50/P90 — ten sam mechanizm co wachlarz spłaty w zakładce Prognoza spłaty. Degradacja paneli (<code>panel_degradation_pct_year</code>) obniża prognozowaną przyszłą produkcję rok po roku. Historia (lata już przeszłe) to rzeczywiste dane, nie prognoza — pasmo niepewności dotyczy wyłącznie przyszłości.</p>
+<p>Skumulowany zwrot (subsydium + oszczędności) rok po roku do końca zakładanej żywotności instalacji (<code>asset_lifetime_years</code>, domyślnie 25 lat), z pasmem niepewności P10/P50/P90 — ten sam mechanizm co wachlarz spłaty w zakładce Prognoza spłaty. Degradacja paneli (<code>panel_degradation_pct_year</code>) obniża prognozowaną przyszłą produkcję rok po roku. Historia (lata już przeszłe) to rzeczywiste dane, nie prognoza — pasmo niepewności dotyczy wyłącznie przyszłości. Ustawione koszty wymiany baterii i falownika obniżają sumę skumulowaną od podanego roku (tak jak NPV i IRR); data spłaty ich nie zawiera.</p>
 
 <h2>Faktury</h2>
 <h3>Upload i trwałe przechowywanie PDF</h3>
@@ -3722,6 +3730,10 @@ const _DOCS_HTML = `
 <tr><td><code>log_level</code></td><td>info</td><td>Poziom logowania: debug / info / warning / error</td></tr>
 <tr><td><code>backup_share</code></td><td>/share/pv_roi_tracker</td><td>Cel codziennej kopii zapasowej plików /data</td></tr>
 <tr><td><code>discount_rate_real</code></td><td>0,04</td><td>Realna stopa dyskontowa dla NPV (4%)</td></tr>
+<tr><td><code>battery_replacement_cost</code></td><td>0</td><td>Koszt wymiany baterii brutto w dzisiejszych złotych (NPV, IRR, prognoza 25 lat); 0 = brak</td></tr>
+<tr><td><code>battery_replacement_year</code></td><td>0</td><td>Rok kalendarzowy wymiany baterii; 0 = brak</td></tr>
+<tr><td><code>inverter_replacement_cost</code></td><td>0</td><td>Koszt wymiany falownika brutto w dzisiejszych złotych; 0 = brak</td></tr>
+<tr><td><code>inverter_replacement_year</code></td><td>0</td><td>Rok kalendarzowy wymiany falownika; 0 = brak</td></tr>
 <tr><td><code>inflation_rate_assumption</code></td><td>0,05</td><td>Zakładana inflacja gdy CPI GUS niedostępne (5%)</td></tr>
 <tr><td><code>comparison_yield_rate</code></td><td>0,055</td><td>Stopa zwrotu alternatywnej inwestycji — obligacje (5,5%)</td></tr>
 <tr><td><code>battery_roundtrip_efficiency</code></td><td>0,92</td><td>Sprawność bateryjna round-trip dla arbitrażu (92%)</td></tr>
@@ -5613,6 +5625,7 @@ function _renderTsim() {
   document.getElementById('tsimBtnC').style.display = hasC ? '' : 'none';
   _renderTsimReco();
   _renderTsimPlan();
+  _renderTsimNotes();
   _renderTsimBest();
   _renderTsimVariant();
   _renderTsimBreakMonths();
@@ -5879,6 +5892,15 @@ function _renderTsimPlan() {
   el.style.display = '';
   el.innerHTML = '<div class="tsim-reco-head">Jak ustawić ładowanie z sieci</div>' + sel + unconf + tbl + yr +
     '<p class="tsim-variant-note">' + _esc(_tsim.data.variant_c_note || '') + '</p>';
+}
+
+// Uwagi o cennikach (data.tariff_notes); starszy zapisany wynik bez pola → akapit ukryty.
+function _renderTsimNotes() {
+  const el = document.getElementById('tsimNotes');
+  const notes = (_tsim.data || {}).tariff_notes || [];
+  el.style.display = notes.length ? '' : 'none';
+  el.innerHTML = notes.map(n =>
+    _esc(n.tariff + ' od ' + n.from.slice(5, 7) + '.' + n.from.slice(0, 4) + ': ' + n.note + '.')).join('<br>');
 }
 
 // Najlepszy wariant w skali roku: ranking z data.best_year, zdanie z recommendation.best_year.

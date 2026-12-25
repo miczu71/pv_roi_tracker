@@ -603,3 +603,22 @@ def test_mtd_current_battery_without_records_uses_fallback():
     from datetime import date
     from pv_roi_tracker.main import _mtd_current_battery
     assert _mtd_current_battery([], date(2026, 11, 17), 9.0) == 9.0
+
+
+# ── replacement_costs ─────────────────────────────────────────────────────────
+
+def test_replacement_costs_complete_items():
+    items = [('bateria', 8000.0, 2035), ('falownik', 4000.0, 2038)]
+    assert main_module.replacement_costs(items) == [(2035, 8000.0), (2038, 4000.0)]
+
+
+@pytest.mark.parametrize('cost,year', [(8000.0, 0), (0.0, 2035)])
+def test_replacement_costs_half_configured_warns_and_skips(cost, year, caplog):
+    assert main_module.replacement_costs([('bateria', cost, year)]) == []
+    assert any('bateria' in r.getMessage() and r.levelname == 'WARNING' for r in caplog.records)
+
+
+def test_replacement_costs_zeros_skip_silently(caplog):
+    assert main_module.replacement_costs([('bateria', 0.0, 0)]) == []
+    assert not caplog.records
+    assert main_module.REPLACEMENTS == []

@@ -77,7 +77,7 @@ Trzy scenariusze: **S1** G12w + net-billing (opcjonalnie „maksymalny" arbitra�
 
 ### Prognoza 25 lat (od v0.33.0)
 
-Skumulowany zwrot (subsydium + oszczędności) rok po roku do końca zakładanej żywotności instalacji (`asset_lifetime_years`, domyślnie 25 lat), z pasmem niepewności P10/P50/P90 — ten sam mechanizm statystyczny (`z=±1.28×cv`) co wachlarz spłaty w zakładce Prognoza spłaty. `roi.forecast_lifetime()` reużywa `_build_lifetime_cashflows()` — helper wyodrębniony z `roi.calculate()`, więc panel prognozy i sensory NPV/IRR liczą się z tej samej definicji miesięcznego przepływu i nie mogą się rozjechać. Roczna degradacja mocy paneli (`panel_degradation_pct_year`) obniża prognozowaną przyszłą produkcję; historia (lata już przeszłe) to rzeczywiste dane, nie prognoza.
+Skumulowany zwrot (subsydium + oszczędności) rok po roku do końca zakładanej żywotności instalacji (`asset_lifetime_years`, domyślnie 25 lat), z pasmem niepewności P10/P50/P90 — ten sam mechanizm statystyczny (`z=±1.28×cv`) co wachlarz spłaty w zakładce Prognoza spłaty. `roi.forecast_lifetime()` reużywa `_build_lifetime_cashflows()` — helper wyodrębniony z `roi.calculate()`, więc panel prognozy i sensory NPV/IRR liczą się z tej samej definicji miesięcznego przepływu i nie mogą się rozjechać. Roczna degradacja mocy paneli (`panel_degradation_pct_year`) obniża prognozowaną przyszłą produkcję; historia (lata już przeszłe) to rzeczywiste dane, nie prognoza. Skonfigurowane koszty wymiany baterii i falownika (`*_replacement_cost` / `*_replacement_year`) obniżają sumę skumulowaną od podanego roku; data spłaty ich nie zawiera.
 
 ### Alarm degradacji vs gwarancja producenta (od v0.33.0)
 
@@ -145,8 +145,8 @@ All sensors appear under one device **PV ROI Tracker** in HA Settings → Device
 | `pv_roi_tracker_projected_month_savings` | PV Projected Month Savings | PLN | Solcast × historic zł/kWh |
 | `pv_roi_tracker_real_total_savings` | PV Real Total Savings | PLN | savings CPI-deflated to commissioning-month złoty |
 | `pv_roi_tracker_real_roi_pct` | PV Real ROI | % | (subsidy + real savings) / gross investment, in commissioning-month złoty |
-| `pv_roi_tracker_npv` | PV NPV | PLN | at `discount_rate_real`, over the rated asset lifetime (`asset_lifetime_years`, default 25 yr) with yearly panel degradation (`panel_degradation_pct_year`, default 0.5 %/yr) — **not** truncated at nominal payback (a payback-truncated horizon makes inflows equal the outflow by construction, pinning NPV/IRR near zero regardless of performance; fixed in v0.31.0) |
-| `pv_roi_tracker_irr_pct` | PV IRR | % | same horizon as NPV above |
+| `pv_roi_tracker_npv` | PV NPV | PLN | at `discount_rate_real`, over the rated asset lifetime (`asset_lifetime_years`, default 25 yr) with yearly panel degradation (`panel_degradation_pct_year`, default 0.5 %/yr) — **not** truncated at nominal payback (a payback-truncated horizon makes inflows equal the outflow by construction, pinning NPV/IRR near zero regardless of performance; fixed in v0.31.0). Includes the battery/inverter replacement costs when configured |
+| `pv_roi_tracker_irr_pct` | PV IRR | % | same horizon and replacement costs as NPV above; `unknown` when no rate can be computed |
 | `pv_roi_tracker_vs_bond_delta` | PV vs Bond Delta | PLN | savings to date − value of a `comparison_yield_rate` bond bought with the net investment (installation value not counted) |
 | `pv_roi_tracker_cumulative_inflation` | PV Cumulative Inflation | % | GUS CPI |
 | `pv_roi_tracker_self_consumption_rate` | PV Self-Consumption Rate | % | Σ self-consumed / Σ produced |
@@ -239,6 +239,10 @@ Add `https://github.com/miczu71/pv_roi_tracker` in **Settings → Add-ons → Ad
 | `log_level` | `info` | `debug` / `info` / `warning` / `error` |
 | `backup_share` | `/share/pv_roi_tracker` | Daily backup target |
 | `discount_rate_real` | `0.04` | Real discount rate for NPV |
+| `battery_replacement_cost` | `0.0` | Battery replacement cost, gross, in today's złoty; `0` = none. Lowers NPV, IRR and the 25-year forecast, not payback or ROI |
+| `battery_replacement_year` | `0` | Calendar year of the battery replacement (charged in January); `0` = none. Cost and year must both be set |
+| `inverter_replacement_cost` | `0.0` | Inverter replacement cost, same rules as the battery |
+| `inverter_replacement_year` | `0` | Calendar year of the inverter replacement; `0` = none |
 | `inflation_rate_assumption` | `0.05` | Fallback inflation when GUS CPI unavailable |
 | `comparison_yield_rate` | `0.055` | Alternative-investment yield (bond comparison) |
 | `asset_lifetime_years` | `25.0` | Horizon for the NPV/IRR cashflow projection (od v0.31.0) |

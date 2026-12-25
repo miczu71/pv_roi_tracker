@@ -13,6 +13,9 @@ All notable changes to this project will be documented in this file.
 
 ### Dodane
 - Ustawienia → „Przeliczenie historii”: „Symuluj przeliczenie” z tabelą różnic i „Zapisz” (kopia przed zapisem).
+- Opcje kosztu i roku wymiany baterii oraz falownika. Obniżają NPV, IRR i prognozę 25 lat; nie zmieniają
+  ROI, sum oszczędności ani daty spłaty. Domyślnie 0 (bez zmian w wynikach).
+- Symulator taryf: informacja, że G13s od 2027 ma cenę energii i opłatę handlową z 2026.
 
 ### Naprawione
 - Dane CPI: GUS zmienił nazwę pliku — adres CSV jest teraz czytany ze strony publikacji (z adresem zapasowym).

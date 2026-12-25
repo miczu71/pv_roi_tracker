@@ -616,3 +616,10 @@ def test_compute_payload_baseline_przekazuje_dist_tariff(monkeypatch, cat):
     except Exception:
         pass    # pusty wynik nie jest przedmiotem testu
     assert seen.get("dist_tariff") == "G13"
+
+
+def test_payload_tariff_notes_z_prawdziwego_katalogu(cat):
+    p = tj.compute_payload({}, cat, TariffSettings(), {}, {}, {}, TODAY)
+    assert p['tariff_notes'] == [{
+        'tariff': 'G13s', 'from': '2027-01-01', 'to': '2027-12-31',
+        'note': 'cena energii i opłata handlowa z 2026, brak cennika 2027'}]
