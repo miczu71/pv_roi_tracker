@@ -36,7 +36,8 @@ Rollback: poprzednia wersja dodatku z kopii Supervisora.
 ## Zamknięcie (25.12.2026)
 - 1.1.0 działa na żywo. ROI nominalny i historia miesięcy bez zmian; ROI realny, inflacja, „vs obligacje”, NPV i IRR zmieniły się
   zgodnie z planem. Dane CPI sięgają XI 2026. Panel sprawdzony przy 1280 i 390 px, konsola bez błędów.
-- Symulacja przeliczenia historii na żywo zgodna z wyliczeniem z E2 (trwa ok. 80 s). **Zapis czeka na właściciela.**
+- Symulacja przeliczenia historii na żywo zgodna z wyliczeniem z E2 (trwa ok. 80 s). Zapis wykonany 2026-12-25 na prośbę właściciela:
+  wynik zgodny z symulacją, bez pominiętych miesięcy, kopia `historic.json.bak-<UTC>` w `/data`.
 - Po review doszły m.in.: horyzont NPV/IRR krótszy o nadmiarowy miesiąc, ochrona kwot poprawionych ręcznie, brak wyceny godzinowej
   baterii przy lukach w dniach, odrzucanie pliku CPI o krótszym zakresie.
 - Zostawione, nie blokują: jeden nieudany odczyt HA pomija bieżący miesiąc do następnego odczytu (30 min; tak było też w 1.0.0);
