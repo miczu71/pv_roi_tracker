@@ -24,7 +24,7 @@ Historia: rozszerzone `sc_reprice` (symulacja, kopia, zapis). **Zapis historii u
 Plan: `PLAN_REVIEW_1_1_0_E2.md`.
 Rollback: revert; historia z kopii `historic.json.bak-*`.
 
-## E3 — usprawnienia i wydanie (cel ok. 60 min)
+## E3 — usprawnienia i wydanie (cel ok. 60 min) — ZROBIONE 25.12.2026 (1934 passed, 23 skipped; verifier: ACCEPT; wydanie `v1.1.0`)
 Opcjonalny koszt i rok wymiany baterii oraz falownika w NPV/IRR (domyślnie 0). Oznaczenie G13s 2027: cena energii
 z 2026. Potem `simplify` → `code-review` → `release` 1.1.0 → kontrola na żywo.
 Rollback: poprzednia wersja dodatku z kopii Supervisora.
@@ -32,3 +32,13 @@ Rollback: poprzednia wersja dodatku z kopii Supervisora.
 ## Po wydaniu
 - Pierwsza faktura za 2027: abonament policzony dokładnie raz.
 - Latem: czy licznik przestawia strefy na czas letni (taryfa, pkt 2.2.10, dopuszcza oba warianty).
+
+## Zamknięcie (25.12.2026)
+- 1.1.0 działa na żywo. ROI nominalny i historia miesięcy bez zmian; ROI realny, inflacja, „vs obligacje”, NPV i IRR zmieniły się
+  zgodnie z planem. Dane CPI sięgają XI 2026. Panel sprawdzony przy 1280 i 390 px, konsola bez błędów.
+- Symulacja przeliczenia historii na żywo zgodna z wyliczeniem z E2 (trwa ok. 80 s). **Zapis czeka na właściciela.**
+- Po review doszły m.in.: horyzont NPV/IRR krótszy o nadmiarowy miesiąc, ochrona kwot poprawionych ręcznie, brak wyceny godzinowej
+  baterii przy lukach w dniach, odrzucanie pliku CPI o krótszym zakresie.
+- Zostawione, nie blokują: jeden nieudany odczyt HA pomija bieżący miesiąc do następnego odczytu (30 min; tak było też w 1.0.0);
+  komunikat „bez pełnych danych godzinowych” wymienia też miesiące sprzed baterii; niepełna konfiguracja wymiany widoczna tylko
+  w logu; autokonsumpcja bez kontroli luk w dniach eksportu.
