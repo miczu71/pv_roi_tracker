@@ -15,7 +15,9 @@ wyliczenia godzinowego o ok. 1%). Błędne są wskaźniki pochodne, a dane CPI s
 ## E1 — wskaźniki (cel ok. 40 min) — ZROBIONE 25.12.2026 (1839 passed, 23 skipped; verifier: ACCEPT; commit E1 lokalnie w `main`, bez pusha do wydania)
 Plan: `PLAN_REVIEW_1_1_0_E1.md`. Rollback: revert commitu; plik `/data/cpi_history.json` zostaje czytelny dla 1.0.0.
 
-## E2 — bateria godzinowo (cel ok. 60 min)
+## E2 — bateria godzinowo (cel ok. 60 min) — ZROBIONE 25.12.2026 (1867 passed, 23 skipped; verifier: ACCEPT; commit `53f6b2b` lokalnie w `main`, bez pusha do wydania)
+Symulacja na danych z panelu (tylko odczyt): bez skalowania do faktury różnica od niezależnego wyliczenia ≤ 0,01 zł w 6 sprawdzonych
+miesiącach; w miesiącach z fakturą różnica pochodzi ze skalowania autokonsumpcji. Panel sprawdzony w przeglądarce na atrapie API.
 Efekt baterii = Σ (produkcja − eksport + rozładowanie − ładowanie) × cena godziny − autokonsumpcja. Trafia do pola
 `battery_arbitrage_savings_pln` (może być ujemny: straty baterii). Brak danych godzinowych → dotychczasowa metoda.
 Historia: rozszerzone `sc_reprice` (symulacja, kopia, zapis). **Zapis historii uruchamia właściciel w panelu.**
