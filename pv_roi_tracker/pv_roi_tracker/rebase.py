@@ -94,6 +94,9 @@ def _merge_month(old: dict, new: MonthlyRecord) -> dict:
         # chwilowy brak danych godzinowych nie degraduje wcześniejszej wyceny strefowej
         merged['self_consumed_savings_pln'] = old.get('self_consumed_savings_pln')
         merged['sc_pricing'] = 'hourly_zone'
+    if old.get('sc_pricing') == 'manual':
+        merged['self_consumed_savings_pln'] = old.get('self_consumed_savings_pln')
+        merged['sc_pricing'] = 'manual'
     return merged
 
 

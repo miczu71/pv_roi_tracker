@@ -382,7 +382,7 @@ def _build_lifetime_cashflows(
     cfs[0] -= net_inv
 
     horizon_months = round(asset_lifetime_years * 12)
-    fwd_months_needed = max(0, horizon_months - n_hist)
+    fwd_months_needed = max(0, horizon_months - n_hist - 1)  # bieżący miesiąc już dodany
     fwd = today + relativedelta(months=1)
     for i in range(1, fwd_months_needed + 1):
         years_out = i / 12.0
@@ -533,7 +533,7 @@ def calculate(
     current_ym = (today.year, today.month)
     complete = sorted([r for r in records if (r.year, r.month) != current_ym],
                       key=lambda r: (r.year, r.month))
-    window = [r for r in complete if _msav(r) > 0][-12:]
+    window = [r for r in complete if _msav(r) != 0][-12:]  # ujemny miesiąc (straty baterii) też się liczy
 
     if window:
         monthly_avg_savings: Optional[float] = sum(_msav(r) for r in window) / len(window)

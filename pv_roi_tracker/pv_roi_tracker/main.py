@@ -128,17 +128,13 @@ def month_has_data(records, year: int, month: int) -> bool:
                for r in records)
 
 
-def _mtd_current_battery(records, today, fallback: float) -> float:
-    """Efekt baterii bieżącego miesiąca dla porównania r/r do dziś. Rekord bieżący tylko
-    wtedy, gdy on i ten sam miesiąc rok wcześniej są wycenione godzinowo; inaczej
-    `fallback` (wyliczenie ze stawek miesiąca), żeby nie porównywać dwóch metod."""
-    by_year = {r.year: r for r in records if r.month == today.month}
-    cur, prev = by_year.get(today.year), by_year.get(today.year - 1)
-    if (cur is not None and prev is not None
-            and cur.battery_pricing == 'hourly' and prev.battery_pricing == 'hourly'
-            and cur.battery_arbitrage_savings_pln is not None):
-        return cur.battery_arbitrage_savings_pln
-    return fallback
+def _mtd_battery(win_cur: dict, win_prev: dict, fallback_cur: float, fallback_prev: float) -> tuple:
+    """(bieżący, rok temu) efekt baterii dla porównania r/r do dziś. Wycena godzinowa z tych
+    samych okien tylko wtedy, gdy mają ją oba; inaczej obie kwoty zastępcze."""
+    cur, prev = win_cur.get('battery_effect'), win_prev.get('battery_effect')
+    if cur is not None and prev is not None:
+        return cur, prev
+    return fallback_cur, fallback_prev
 
 
 def _months_since_commissioning(records, today) -> list:
@@ -663,7 +659,7 @@ def main() -> None:
 
     _web.set_historic_patch_callback(_historic_patch)
 
-    def _reread_month(year: int, month: int):
+    def _reread_month(year: int, month: int, keep_manual: bool = False):
         """Backfill miesiąca ze statystyk HA, nadpisz historic.json, przelicz ROI."""
         rcem_price = rcem_scraper._load_history(RCEM_HISTORY_PATH).get(f'{year}-{month:02d}')
         peak_gross, offpeak_gross = _tariff_rates_for(date(year, month, 28))
@@ -674,7 +670,7 @@ def main() -> None:
             price_at=_sc_price_at())
         if record is None:
             return None
-        historic_store.replace_month(record, HISTORIC_PATH)
+        historic_store.replace_month(record, HISTORIC_PATH, keep_manual=keep_manual)
         poll_and_publish()
         return record
 
@@ -718,7 +714,7 @@ def main() -> None:
                 continue
             _code, detail = reason
             logger.warning('%d-%02d wymaga naprawy (%s) — odtwarzam ze statystyk HA', y, m, detail)
-            record = _reread_month(y, m)
+            record = _reread_month(y, m, keep_manual=True)
             if record is None:
                 logger.error('Nie udało się naprawić %d-%02d — brak danych LTS dla tego miesiąca', y, m)
             else:
@@ -1851,8 +1847,9 @@ def main() -> None:
                     _mtd_start_prev = date(_today_yoy.year - 1, _today_yoy.month, 1)
                     _mtd_end_prev = _mtd_start_prev + _timedelta(days=_days_elapsed)
 
-                    _win_cur = live_reader.get_energy_window(_mtd_start_cur, _today_yoy)
-                    _win_prev = live_reader.get_energy_window(_mtd_start_prev, _mtd_end_prev)
+                    _price_at_yoy = _sc_price_at()
+                    _win_cur = live_reader.get_energy_window(_mtd_start_cur, _today_yoy, price_at=_price_at_yoy)
+                    _win_prev = live_reader.get_energy_window(_mtd_start_prev, _mtd_end_prev, price_at=_price_at_yoy)
 
                     _peak_gross_yoy, _offpeak_gross_yoy = _tariff_rates_for(_today_yoy)
                     _buy_price_cur = live_reader.weighted_buy_price(
@@ -1860,19 +1857,19 @@ def main() -> None:
                         _win_cur.get('peak'), _win_cur.get('offpeak'),
                         _peak_gross_yoy, _offpeak_gross_yoy)
                     _arb_rate_yoy = _peak_gross_yoy * live_reader._BATTERY_RT_EFF - _offpeak_gross_yoy
-                    _arb_cur = _mtd_current_battery(
-                        all_records, _today_yoy, (_win_cur.get('arb_kwh') or 0.0) * _arb_rate_yoy)
 
                     _prev_rec_yoy = next((r for r in all_records if r.year == _today_yoy.year - 1
                                           and r.month == _today_yoy.month), None)
                     _prev_buy_price = _prev_rec_yoy.buy_price_pln_kwh if _prev_rec_yoy else None
                     _prev_feedin_price = _prev_rec_yoy.feedin_price_pln_kwh if _prev_rec_yoy else None
-                    # Arbitraż 'prev': proporcja dni w oknie vs cały miesiąc — uproszczenie
+                    # Zastępczo arbitraż 'prev': proporcja dni w oknie vs cały miesiąc — uproszczenie
                     # zamiast osobnego zapytania LTS tylko dla tej jednej, małej pozycji.
                     _days_in_prev_month = _calendar.monthrange(_today_yoy.year - 1, _today_yoy.month)[1]
                     _prev_arb = (round((_prev_rec_yoy.battery_arbitrage_savings_pln or 0.0)
                                        * _days_elapsed / _days_in_prev_month, 2)
                                  if _prev_rec_yoy else 0.0)
+                    _arb_cur, _prev_arb = _mtd_battery(
+                        _win_cur, _win_prev, (_win_cur.get('arb_kwh') or 0.0) * _arb_rate_yoy, _prev_arb)
 
                     _mtd_prev_metrics = yoy.build_period_metrics(
                         _win_prev.get('produced'), _win_prev.get('exported'), _win_prev.get('imported'),
@@ -2078,7 +2075,7 @@ def main() -> None:
         """
         try:
             prev_y, prev_m = previous_month(date.today())
-            record = _reread_month(prev_y, prev_m)
+            record = _reread_month(prev_y, prev_m, keep_manual=True)
             if record is None:
                 logger.warning(
                     'month_close_reconcile: brak jeszcze statystyk HA dla %d-%02d — '

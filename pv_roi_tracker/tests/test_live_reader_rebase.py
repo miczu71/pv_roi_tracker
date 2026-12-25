@@ -531,6 +531,29 @@ def test_get_energy_window_skips_negative_change():
     assert win['offpeak'] == pytest.approx(9.0)  # -7 pominięte
 
 
+@pytest.mark.parametrize('with_price,discharge,expected', [
+    (True, 9.0, pytest.approx(-10.0 * 0.5 + 9.0 * 1.0)),
+    (False, 9.0, None),
+    (True, None, None),   # brak danych jednej roli = brak wyceny, nie fałszywa strata
+])
+def test_get_energy_window_battery_effect(with_price, discharge, expected):
+    from datetime import datetime
+    def rows(hour, change):
+        return [{'start': datetime(2026, 11, 1, hour).timestamp() * 1000, 'change': change}]
+    src = _fixed_sources()
+    data = {src['solar'][0]: rows(3, 0.0), src['grid_export'][0]: rows(3, 0.0),
+            src['battery_charge'][0]: rows(3, 10.0)}
+    if discharge is not None:
+        data[src['battery_discharge'][0]] = rows(18, discharge)
+    with (
+        patch.object(lr, 'get_energy_dashboard_sources', return_value=src),
+        patch.object(lr, '_ws_statistics', return_value=data),
+    ):
+        win = lr.get_energy_window(date(2026, 11, 1), date(2026, 11, 3),
+                                   price_at=_bat_price if with_price else None)
+    assert win['battery_effect'] == expected
+
+
 def test_build_record_uses_zone_priced_sc_when_given():
     with patch.object(lr, '_get_state', side_effect=lambda eid: None):
         rec = lr._build_record(

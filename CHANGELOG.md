@@ -18,8 +18,12 @@ All notable changes to this project will be documented in this file.
 - Symulator taryf: informacja, że G13s od 2027 ma cenę energii i opłatę handlową z 2026.
 
 ### Naprawione
-- Kwoty oszczędności poprawione ręcznie są oznaczane i „Przeliczenie historii” ich nie nadpisuje. Miesiąc zmieniony
-  w trakcie przeliczania (np. zapisana faktura) jest pomijany z komunikatem.
+- Kwoty oszczędności poprawione ręcznie są oznaczane i nie nadpisuje ich „Przeliczenie historii”, rebase, faktura ani
+  automatyczna naprawa miesiąca; do wyceny automatycznej wraca ponowny odczyt miesiąca. **Poprawki sprzed 1.1.0 nie mają
+  oznaczenia**, więc przed „Zapisz” sprawdź je w tabeli symulacji.
+- „Zapisz” pomija miesiąc zmieniony w trakcie przeliczania (np. zapisaną fakturą) i mówi o tym w komunikacie.
+- Porównanie r/r do dziś: efekt baterii obu lat z tych samych dni, bez niepełnego dnia bieżącego.
+- Najlepszy i najsłabszy miesiąc uwzględniają efekt baterii.
 - Dane CPI: GUS zmienił nazwę pliku — adres CSV jest teraz czytany ze strony publikacji (z adresem zapasowym).
   Krótszy plik nie nadpisuje dłuższej historii, a przestarzałe dane są oznaczane „szacunek od RRRR-MM”.
 - ROI realny liczony w złotych z miesiąca uruchomienia: dawniejsze oszczędności ważą więcej, dotacja nie jest

@@ -575,9 +575,8 @@ def _sc_rec(sc_pricing):
     return r
 
 
-@pytest.mark.parametrize('tag', ['hourly_zone', 'manual'])
-def test_reconcile_invoice_hourly_or_manual_scales_pln(store, tag):
-    historic_store.save([_sc_rec(tag)], store)
+def test_reconcile_invoice_hourly_zone_scales_pln(store):
+    historic_store.save([_sc_rec('hourly_zone')], store)
     # eksport 200 -> sc = 200 (z 300): PLN skalowane 240 * 200/300 = 160
     assert historic_store.reconcile_invoice(_invoice(exported=200.0), store)
     m = historic_store.load(store)[0]
@@ -690,3 +689,35 @@ def test_reconciled_zones_merges_two_zone_part_with_g13():
                            imported_kwh_morning=15.0, imported_kwh_evening=25.0, imported_kwh_other=60.0)
     assert historic_store._reconciled_zones(data, None) == {
         'peak': 30.0, 'offpeak': 70.0, 'morning_peak': 15.0, 'evening_peak': 25.0, 'other': 60.0}
+
+
+@pytest.mark.parametrize('old_kwh', [300.0, 0.0, None])
+def test_reconcile_invoice_keeps_manual_pln(store, old_kwh):
+    rec = _sc_rec('manual')
+    rec.self_consumed_kwh = old_kwh
+    historic_store.save([rec], store)
+    assert historic_store.reconcile_invoice(_invoice(exported=200.0), store)
+    m = historic_store.load(store)[0]
+    assert (m.self_consumed_kwh, m.self_consumed_savings_pln) == (200.0, 240.0)
+
+
+def _priced(sc_tag, bat_tag, sc_pln, bat_pln):
+    r = _sc_rec(sc_tag)
+    r.self_consumed_savings_pln = sc_pln
+    r.battery_pricing, r.battery_arbitrage_savings_pln = bat_tag, bat_pln
+    return r
+
+
+@pytest.mark.parametrize('old_tags,new_tags,keep_manual,expected', [
+    (('hourly_zone', 'hourly'), ('monthly_avg', 'monthly_rate'), False, (10.0, 1.0)),
+    (('hourly_zone', 'hourly'), ('hourly_zone', 'hourly'), False, (20.0, 2.0)),
+    (('manual', 'manual'), ('hourly_zone', 'hourly'), True, (10.0, 1.0)),
+    (('manual', 'manual'), ('hourly_zone', 'hourly'), False, (20.0, 2.0)),
+    ((None, None), ('monthly_avg', 'monthly_rate'), True, (20.0, 2.0)),
+])
+def test_replace_month_keeps_better_pricing(store, old_tags, new_tags, keep_manual, expected):
+    historic_store.save([_priced(*old_tags, 10.0, 1.0)], store)
+    assert historic_store.replace_month(_priced(*new_tags, 20.0, 2.0), store, keep_manual=keep_manual)
+    m = historic_store.load(store)[0]
+    assert (m.self_consumed_savings_pln, m.battery_arbitrage_savings_pln) == expected
+    assert (m.sc_pricing, m.battery_pricing) == (old_tags if expected == (10.0, 1.0) else new_tags)

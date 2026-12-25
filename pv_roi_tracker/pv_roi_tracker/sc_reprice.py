@@ -199,16 +199,22 @@ def apply(path: Path = historic_store.DEFAULT_PATH, reconciled_months: Optional[
     # tylko przeliczone pola, żeby nie nadpisać zmian zapisanych w międzyczasie (faktura, zamknięcie miesiąca).
     doc = historic_store._load_document(path)
     skipped: list = []
+    saved_delta = 0.0
     for m in doc.get('months', []):
         key = (m.get('year'), m.get('month'))
         changes = updates.get(key, {})
         fresh = _drop_stale(changes, before.get(key, {}), m)
         if fresh != changes:
             skipped.append(f'{key[0]}-{key[1]:02d}')
+        saved_delta += sum(_delta(m.get(f), fresh[f]) or 0.0 for f in
+                           ('self_consumed_savings_pln', 'battery_arbitrage_savings_pln') if f in fresh)
         m.update(fresh)
     historic_store._save_document(doc, path)
     logger.info('sc_reprice applied: %d month(s), backup %s', len(report['months']), backup_path)
     if skipped:
+        after = [MonthlyRecord.from_dict(m) for m in doc.get('months', [])]
+        report['total_delta_pln'] = round(saved_delta, 2)
+        report['roi_after'] = _roi_headline(roi.calculate(after, **(roi_kwargs or {})))
         logger.warning('sc_reprice: rekord zmienił się w trakcie przeliczania, pominięto: %s', ', '.join(skipped))
     report['skipped_changed'] = skipped
     report['backup_path'] = str(backup_path) if backup_path else None

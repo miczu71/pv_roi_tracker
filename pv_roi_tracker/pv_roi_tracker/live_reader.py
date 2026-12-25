@@ -371,6 +371,26 @@ def get_hourly_energy(start_iso: str, end_iso: Optional[str] = None) -> dict:
         return {}
 
 
+def _hourly_changes(data: dict, entity_ids: list) -> dict:
+    """{'YYYY-MM-DDTHH' lokalnie: kWh} — suma dodatnich 'change' po encjach."""
+    hours: dict = {}
+    for eid in entity_ids:
+        for entry in data.get(eid, []):
+            start_ms = entry.get('start')
+            change = entry.get('change')
+            if start_ms is None or change is None:
+                continue
+            change_f = float(change)
+            if change_f < 0:
+                logger.warning('statystyki godzinowe: change ujemny dla %s @ %s: %.3f — pomijam',
+                               eid, start_ms, change_f)
+                continue
+            # Kolizja godziny lokalnej przy cofnięciu DST: akumuluj, nie nadpisuj.
+            key = _dt.fromtimestamp(start_ms / 1000).strftime('%Y-%m-%dT%H')
+            hours[key] = hours.get(key, 0.0) + change_f
+    return hours
+
+
 def get_hourly_role_kwh(entity_ids: list, year: int, month: int) -> dict:
     """Godzinowe 'change' (LTS, period=hour) sumowane po encjach jednej roli Energy Dashboard
     za miesiąc lokalny [1. dzień, 1. dzień następnego). Zwraca {'YYYY-MM-DDTHH': kWh}
@@ -383,32 +403,19 @@ def get_hourly_role_kwh(entity_ids: list, year: int, month: int) -> dict:
         end = _dt(ny, nm, 1).astimezone().astimezone(timezone.utc)
         data = _ws_statistics(entity_ids, start.strftime('%Y-%m-%dT%H:%M:%S+00:00'), 'hour',
                               end_iso=end.strftime('%Y-%m-%dT%H:%M:%S+00:00'), timeout=60)
-        hours: dict = {}
-        for eid in entity_ids:
-            for entry in data.get(eid, []):
-                start_ms = entry.get('start')
-                change = entry.get('change')
-                if start_ms is None or change is None:
-                    continue
-                change_f = float(change)
-                if change_f < 0:
-                    logger.warning(
-                        'get_hourly_role_kwh: change ujemny dla %s @ %s: %.3f — pomijam',
-                        eid, start_ms, change_f)
-                    continue
-                # Kolizja godziny lokalnej przy cofnięciu DST: akumuluj, nie nadpisuj.
-                key = _dt.fromtimestamp(start_ms / 1000).strftime('%Y-%m-%dT%H')
-                hours[key] = hours.get(key, 0.0) + change_f
-        return hours
+        return _hourly_changes(data, entity_ids)
     except Exception as exc:
         logger.warning('get_hourly_role_kwh failed: %s', exc)
         return {}
 
 
+_BATTERY_EFFECT_ROLES = ('solar', 'grid_export', 'battery_charge', 'battery_discharge')
+
+
 def get_hourly_roles(sources: dict, year: int, month: int) -> tuple:
     """(produkcja, eksport, ładowanie, rozładowanie) godzinowo dla miesiąca."""
     return tuple(get_hourly_role_kwh(sources.get(role) or [], year, month)
-                 for role in ('solar', 'grid_export', 'battery_charge', 'battery_discharge'))
+                 for role in _BATTERY_EFFECT_ROLES)
 
 
 def _zone_priced_sc(year: int, month: int, sources: dict, price_at) -> tuple:
@@ -605,7 +612,7 @@ def _sum_role_month(vals: dict, entities: list, warn_missing: bool = False) -> O
     return sum(available)
 
 
-def get_energy_window(start_date: date, end_date_exclusive: date) -> dict:
+def get_energy_window(start_date: date, end_date_exclusive: date, price_at=None) -> dict:
     """Sum each Energy Dashboard role (+ zone-tariff/arbitrage meters) over the
     half-open window [start_date, end_date_exclusive) via hourly LTS —
     sub-month granularity read_month_from_statistics()'s monthly 'change'
@@ -616,14 +623,15 @@ def get_energy_window(start_date: date, end_date_exclusive: date) -> dict:
 
     Returns {'produced','exported','imported','peak','offpeak',
     'battery_charge','battery_discharge','arb_kwh'} → Optional[float] plus
-    'zone_kwh' ({strefa: kWh}, wycena trzystrefowa; None przy błędzie odczytu), None
+    'zone_kwh' ({strefa: kWh}, wycena trzystrefowa; None przy błędzie odczytu) i
+    'battery_effect' (PLN godzina po godzinie, wymaga price_at), None
     only when every entity for that role had zero hourly buckets in the
     window (same convention as _sum_role_month). A negative per-hour 'change'
     (meter reset, same failure mode _fetch_lifetime_month_stats guards
     against) is skipped rather than accepted at face value.
     """
     roles = ('produced', 'exported', 'imported', 'peak', 'offpeak',
-             'battery_charge', 'battery_discharge', 'arb_kwh', 'zone_kwh')
+             'battery_charge', 'battery_discharge', 'arb_kwh', 'zone_kwh', 'battery_effect')
     empty = {k: None for k in roles}
     if end_date_exclusive <= start_date:
         return empty
@@ -672,6 +680,8 @@ def get_energy_window(start_date: date, end_date_exclusive: date) -> dict:
         'battery_discharge': _role_sum(sources['battery_discharge']),
         'arb_kwh':           _entity_sum(_ARB_ENTITY),
         'zone_kwh':          _zone_kwh_from({e: _entity_sum(e) for e in _ZONE_METER_ZONES}),
+        'battery_effect':    None if price_at is None else battery_effect(
+            *(_hourly_changes(data, sources[role]) for role in _BATTERY_EFFECT_ROLES), price_at),
     }
 
 

@@ -21,7 +21,7 @@ from .invoice_parser import _G13_ZONE_FIELDS
 from .models import MonthlyRecord
 from .tariff_invoice_check import G13_ZONES
 from .tariff_zones import THREE_ZONE_TARIFFS
-from .roi import RoiResult, bill_comparison as _bill_comparison, month_bills as _month_bills, underperformance_analysis as _underperformance_analysis
+from .roi import RoiResult, _msav, bill_comparison as _bill_comparison, month_bills as _month_bills, underperformance_analysis as _underperformance_analysis
 from .tariff_analysis import _month_label
 
 app = Flask(__name__)
@@ -440,9 +440,6 @@ def api_data():
         if (r.year, r.month) != current_ym
         and ((r.self_consumed_savings_pln or 0) + (r.feedin_revenue_pln or 0)) > 0
     ]
-
-    def _msav(r: MonthlyRecord) -> float:
-        return (r.self_consumed_savings_pln or 0) + (r.feedin_revenue_pln or 0)
 
     best_month = worst_month = None
     if complete:

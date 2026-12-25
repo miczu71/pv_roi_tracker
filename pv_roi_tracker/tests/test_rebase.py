@@ -242,6 +242,15 @@ def test_apply_carries_sc_pricing_from_fetch_month(store):
     assert july.sc_pricing == 'hourly_zone'
 
 
+def test_merge_month_keeps_manual_savings():
+    old = _JULY_OLD.to_dict()
+    old['sc_pricing'] = 'manual'
+    new = _july_new()
+    new.sc_pricing = 'hourly_zone'
+    merged = rebase._merge_month(old, new)
+    assert (merged['self_consumed_savings_pln'], merged['sc_pricing']) == (350.0, 'manual')
+
+
 def test_merge_month_keeps_hourly_zone_when_fetch_degrades():
     old = _JULY_OLD.to_dict()
     old['sc_pricing'] = 'hourly_zone'

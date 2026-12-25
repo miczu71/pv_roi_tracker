@@ -503,13 +503,20 @@ def test_cashflows_include_commissioning_and_current_month():
     assert cfs[0] == pytest.approx(-600.0 + 100.0)
     assert cfs[1] == pytest.approx(150.0)
     assert cfs[2] == pytest.approx(200.0 * 1.5 * 1.1)   # bieżący: prognoza bez degradacji
-    assert len(cfs) == 1 + 24
+    assert len(cfs) == 24
 
 
 def test_cashflows_commissioned_in_current_month():
     cfs = _cashflows([], date(2026, 3, 1), date(2026, 3, 15))
     assert cfs[0] == pytest.approx(-600.0 + 200.0)
-    assert len(cfs) == 1 + 24
+    assert len(cfs) == 24
+
+
+def test_monthly_average_includes_negative_month():
+    low = month(2024, 2, savings=5.0, feedin=0.0)
+    low.battery_arbitrage_savings_pln = -25.0
+    r = calculate([month(2024, 1, savings=100.0, feedin=0.0), low], today=date(2024, 3, 15))
+    assert r.monthly_avg_savings == pytest.approx((100.0 - 20.0) / 2)
 
 
 # ── underperformance_analysis ─────────────────────────────────────────────────

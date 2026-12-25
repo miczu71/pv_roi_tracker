@@ -195,7 +195,8 @@ def prune_future_months(today, path: Path = DEFAULT_PATH) -> int:
     return removed
 
 
-def replace_month(record: MonthlyRecord, path: Path = DEFAULT_PATH) -> bool:
+def replace_month(record: MonthlyRecord, path: Path = DEFAULT_PATH,
+                  keep_manual: bool = False) -> bool:
     """
     Nadpisz istniejący rekord miesiąca (lub dopisz jeśli brak).
 
@@ -203,6 +204,8 @@ def replace_month(record: MonthlyRecord, path: Path = DEFAULT_PATH) -> bool:
     strefy czasowej, replace_month pozwala go zastąpić danymi z długoterminowych
     statystyk HA. Pola `tariff` i `rcem_status` ze starego rekordu są zachowane
     jeśli nowy rekord ich nie zawiera (None).
+    keep_manual: zachowaj kwoty oznaczone 'manual' (naprawa automatyczna); ponowny odczyt
+    zlecony przez użytkownika je zastępuje — to droga powrotu do wyceny automatycznej.
     Returns True jeśli rekord istniał i został zastąpiony; False jeśli był nowy (append).
     """
     doc = _load_document(path)
@@ -214,6 +217,13 @@ def replace_month(record: MonthlyRecord, path: Path = DEFAULT_PATH) -> bool:
             for preserve_field in ('tariff', 'rcem_status'):
                 if new_dict.get(preserve_field) is None and m.get(preserve_field) is not None:
                     new_dict[preserve_field] = m[preserve_field]
+            # Chwilowy brak danych godzinowych nie degraduje wyceny godzinowej (jak w rebase)
+            for tag_field, hourly, pln_field in (
+                    ('sc_pricing', 'hourly_zone', 'self_consumed_savings_pln'),
+                    ('battery_pricing', 'hourly', 'battery_arbitrage_savings_pln')):
+                if (m.get(tag_field) == hourly and new_dict.get(tag_field) != hourly
+                        or keep_manual and m.get(tag_field) == 'manual'):
+                    new_dict[pln_field], new_dict[tag_field] = m.get(pln_field), m[tag_field]
             months[i] = new_dict
             _save_document(doc, path)
             logger.info('replace_month: nadpisano %d-%02d w historic.json', record.year, record.month)
@@ -369,7 +379,9 @@ def reconcile_invoice(
             sc = max(0.0, produced - data.exported_kwh)
             m['self_consumed_kwh'] = round(sc, 3)
             buy = m.get('buy_price_pln_kwh')
-            if (m.get('sc_pricing') in ('hourly_zone', 'manual')
+            if m.get('sc_pricing') == 'manual':
+                pass  # kwota wpisana ręcznie zostaje
+            elif (m.get('sc_pricing') == 'hourly_zone'
                     and isinstance(old_sc, (int, float)) and isinstance(old_pln, (int, float))
                     and old_sc > 0):
                 m['self_consumed_savings_pln'] = round(old_pln * sc / old_sc, 2)

@@ -318,6 +318,8 @@ def test_apply_skips_values_changed_during_fetch(tmp_path):
     assert (saved['self_consumed_kwh'], saved['self_consumed_savings_pln']) == (5.0, 25.0)
     assert saved['battery_arbitrage_savings_pln'] == 2.0
     assert rep['skipped_changed'] == ['2026-06']
+    assert rep['total_delta_pln'] == pytest.approx(2.0 - 7.0)
+    assert rep['roi_after']['total_savings'] == pytest.approx(rep['roi_before']['total_savings'] - 25.0 - 5.0)
 
 
 def test_apply_without_concurrent_change_reports_nothing_skipped(tmp_path):
