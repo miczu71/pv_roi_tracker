@@ -128,3 +128,19 @@ def test_battery_zero_balance_hour_needs_no_price():
     res = battery_effect({_C: 2.0}, {_C: 0.0}, {_C: 0.0}, {_E: 1.0}, price_at)
     assert res == 1.0
     assert calls == [_E]
+
+
+def _month_role(first_day, value, hour=12, days=30):
+    return {f'2026-11-{d:02d}T{hour:02d}': value for d in range(first_day, days + 1)}
+
+
+@pytest.mark.parametrize('first_day,priced', [(1, True), (2, True), (21, False)])
+def test_battery_effect_rejects_role_covering_part_of_month(first_day, priced):
+    full = _month_role(1, 1.0)
+    got = battery_effect(full, full, full, _month_role(first_day, 1.0, hour=18), lambda h: 1.0)
+    assert (got is not None) is priced
+
+
+def test_battery_effect_allows_role_silent_on_last_day():
+    full = _month_role(1, 1.0, days=3)
+    assert battery_effect(_month_role(1, 1.0, days=2), full, full, full, lambda h: 1.0) is not None

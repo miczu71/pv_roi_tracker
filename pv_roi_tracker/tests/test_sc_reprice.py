@@ -326,3 +326,8 @@ def test_apply_without_concurrent_change_reports_nothing_skipped(tmp_path):
     path = tmp_path / 'historic.json'
     historic_store.save([_bat_rec()], path)
     assert sc_reprice.apply(path, fetch_hourly=_fetch_bat, price_at=_price)['skipped_changed'] == []
+
+
+def test_report_lists_months_without_hourly_data():
+    assert sc_reprice.simulate([_bat_rec()], fetch_hourly=_fetch_empty, price_at=_price)['no_data'] == ['2026-06']
+    assert sc_reprice.simulate([_bat_rec()], fetch_hourly=_fetch_bat, price_at=_price)['no_data'] == []

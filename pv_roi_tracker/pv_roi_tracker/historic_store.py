@@ -224,6 +224,8 @@ def replace_month(record: MonthlyRecord, path: Path = DEFAULT_PATH,
                 if (m.get(tag_field) == hourly and new_dict.get(tag_field) != hourly
                         or keep_manual and m.get(tag_field) == 'manual'):
                     new_dict[pln_field], new_dict[tag_field] = m.get(pln_field), m[tag_field]
+                    logger.warning('replace_month: %d-%02d — %s zostaje z poprzedniego zapisu (%s)',
+                                   record.year, record.month, pln_field, m[tag_field])
             months[i] = new_dict
             _save_document(doc, path)
             logger.info('replace_month: nadpisano %d-%02d w historic.json', record.year, record.month)
@@ -250,7 +252,7 @@ _PATCHABLE_FIELDS = {
 _RECONCILE_FIELDS = (
     'purchased_kwh', 'purchased_kwh_peak', 'purchased_kwh_offpeak', 'purchased_kwh_zones',
     'exported_kwh', 'buy_price_pln_kwh', 'self_consumed_kwh',
-    'self_consumed_savings_pln', 'feedin_revenue_pln', 'purchase_cost_pln',
+    'self_consumed_savings_pln', 'sc_pricing', 'feedin_revenue_pln', 'purchase_cost_pln',
     'tariff',
 )
 

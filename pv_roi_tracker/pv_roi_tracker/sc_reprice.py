@@ -87,7 +87,7 @@ def _build(records: list, reconciled_months: set, fetch_hourly: FetchHourly,
     """-> (raport, {(rok, miesiąc): tylko przeliczone pola}, rekordy po zmianie)."""
     if price_at is None:
         raise ValueError('price_at is required')
-    months_out, unchanged = [], []
+    months_out, unchanged, no_data = [], [], []
     updates: dict = {}
     new_dicts: list[dict] = []
 
@@ -114,6 +114,8 @@ def _build(records: list, reconciled_months: set, fetch_hourly: FetchHourly,
         if new_pln is not None:
             changes['self_consumed_savings_pln'] = new_pln
         changes = _without_tag_downgrade(changes, d.get('sc_pricing'))
+        if (new_pln is None and tag != 'manual') or (new_bat is None and d.get('battery_pricing') != 'manual'):
+            no_data.append(ym)
         if new_bat is not None:
             changes['battery_arbitrage_savings_pln'] = new_bat
             changes['battery_pricing'] = 'hourly'
@@ -136,6 +138,7 @@ def _build(records: list, reconciled_months: set, fetch_hourly: FetchHourly,
     report = {
         'months': months_out,
         'unchanged': unchanged,
+        'no_data': no_data,  # choć jedna z dwóch kwot bez wyceny godzinowej (brak danych lub ceny)
         'roi_before': _roi_headline(roi.calculate(records, **roi_kwargs)),
         'roi_after': _roi_headline(roi.calculate([MonthlyRecord.from_dict(d) for d in new_dicts], **roi_kwargs)),
         'total_delta_pln': round(sum(m['delta_pln'] or 0.0 for m in months_out), 2),

@@ -2449,6 +2449,10 @@ async function saveBatteryConfig() {
 }
 
 /* -- Przeliczenie historii cenami godzinowymi (autokonsumpcja i efekt baterii) -- */
+function _scNoData(d) {
+  return (d.no_data || []).length ? '. Bez pełnych danych godzinowych (część kwot bez zmian): ' + d.no_data.join(', ') : '';
+}
+
 function _scRepriceTable(d) {
   const rows = d.months.map(m =>
     '<tr><td>' + _esc(m.ym) + '</td>' +
@@ -2471,7 +2475,7 @@ async function simulateScReprice() {
   try {
     const d = await tfxGet('api/historic/simulate-sc-reprice', { method: 'POST' });
     out.innerHTML = _scRepriceTable(d);
-    msg.textContent = 'Łączna różnica: ' + pln(d.total_delta_pln, 2) + ' (nic nie zapisano)';
+    msg.textContent = 'Łączna różnica: ' + pln(d.total_delta_pln, 2) + ' (nic nie zapisano)' + _scNoData(d);
     apply.disabled = false;
   } catch (e) {
     msg.className = 'err'; msg.textContent = 'Błąd: ' + e.message;
@@ -2490,7 +2494,7 @@ async function applyScReprice() {
     const d = await tfxGet('api/historic/apply-sc-reprice', { method: 'POST' });
     document.getElementById('scRepriceResult').innerHTML = _scRepriceTable(d);
     msg.className = 'ok'; msg.textContent = 'Zapisano, różnica: ' + pln(d.total_delta_pln, 2) +
-      ((d.skipped_changed || []).length ? '. Pominięto miesiące zmienione w trakcie: ' + d.skipped_changed.join(', ') + ' (powtórz symulację)' : '');
+      ((d.skipped_changed || []).length ? '. Pominięto miesiące zmienione w trakcie: ' + d.skipped_changed.join(', ') + ' (powtórz symulację)' : '') + _scNoData(d);
     await loadData();
   } catch (e) {
     msg.className = 'err'; msg.textContent = 'Błąd: ' + e.message;

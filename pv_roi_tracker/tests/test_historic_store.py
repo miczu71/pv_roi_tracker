@@ -721,3 +721,12 @@ def test_replace_month_keeps_better_pricing(store, old_tags, new_tags, keep_manu
     m = historic_store.load(store)[0]
     assert (m.self_consumed_savings_pln, m.battery_arbitrage_savings_pln) == expected
     assert (m.sc_pricing, m.battery_pricing) == (old_tags if expected == (10.0, 1.0) else new_tags)
+
+
+def test_invoice_snapshot_restores_pricing_tag(store):
+    historic_store.save([_sc_rec('hourly_zone')], store)
+    snap = historic_store.snapshot_month(2026, 3, store)
+    historic_store.patch_month_field(2026, 3, 'self_consumed_savings_pln', 1.0, store)
+    assert historic_store.restore_month(2026, 3, snap, store)
+    m = historic_store.load(store)[0]
+    assert (m.self_consumed_savings_pln, m.sc_pricing) == (240.0, 'hourly_zone')

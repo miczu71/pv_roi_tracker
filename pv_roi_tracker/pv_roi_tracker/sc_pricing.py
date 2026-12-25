@@ -43,6 +43,17 @@ def zone_priced_self_consumption(
     return round(kwh, 3), round(pln, 2)
 
 
+def _incomplete_role(roles: dict) -> Optional[str]:
+    """Nazwa roli bez danych albo z lukami ponad 5% dni, które mają inne role (np. encja dodana
+    w połowie miesiąca). Ostatni dzień pomijany: w nocy falownik mógł jeszcze nic nie zapisać."""
+    days = {name: {h[:10] for h in hours} for name, hours in roles.items()}
+    expected = set(sorted(set().union(*days.values()))[:-1])
+    for name, have in days.items():
+        if not have or len(expected - have) > 0.05 * len(expected):
+            return name
+    return None
+
+
 def battery_effect(
     produced_h: dict,
     exported_h: dict,
@@ -53,9 +64,12 @@ def battery_effect(
     """Efekt baterii w PLN (może być ujemny): faktyczna oszczędność minus autokonsumpcja PV.
 
     Σ (prod − eksport + rozład. − ład.) × cena − Σ max(0, prod − eksport) × cena po sumie
-    zbiorów godzin; brak godziny w roli = 0. None, gdy którakolwiek rola jest pusta (np.
-    nieudany odczyt dałby fałszywy zysk albo stratę) lub brak ceny godziny z niezerową różnicą."""
-    if not (produced_h and exported_h and charge_h and discharge_h):
+    zbiorów godzin; brak godziny w roli = 0. None, gdy którakolwiek rola jest pusta albo ma luki
+    w dniach (nieudany odczyt dałby fałszywy zysk albo stratę) lub brak ceny godziny z niezerową różnicą."""
+    gap = _incomplete_role({'produkcja': produced_h, 'eksport': exported_h,
+                            'ładowanie': charge_h, 'rozładowanie': discharge_h})
+    if gap:
+        logger.warning('battery_effect: niepełne dane godzinowe (%s) — efekt baterii bez wyceny godzinowej', gap)
         return None
     sc_h = hourly_sc(produced_h, exported_h)
     pln = 0.0

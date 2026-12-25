@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file.
 - Bateria wyceniana godzina po godzinie: „efekt baterii” to różnica między faktyczną oszczędnością
   (zużycie domu minus import, po cenie godziny) a autokonsumpcją PV. Obejmuje straty, więc **może być ujemny**.
   Nazwy pola i encji `battery_arbitrage_savings` bez zmian; **po przeliczeniu historii wartość zmieni się skokowo.**
-  Gdy brakuje danych godzinowych lub ceny, działa dawna metoda (stawki miesiąca).
+  Gdy brakuje danych godzinowych (także części miesiąca) lub ceny, działa dawna metoda (stawki miesiąca).
 - Panel: etykieta „Efekt baterii” zamiast „Arbitraż”, wartości ujemne widoczne na wykresach i w tabelach.
 
 ### Dodane
