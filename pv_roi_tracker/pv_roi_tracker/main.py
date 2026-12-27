@@ -436,7 +436,8 @@ def _attach_invoice_forecast(deposit_result, records: list, module_now) -> None:
     next_invoice = deposit_result.next_invoice if deposit_result else None
     if not next_invoice:
         return
-    fields = dict.fromkeys(('distribution_proj', 'fixed_proj', 'amount_due_proj'))
+    fields = dict.fromkeys(('distribution_proj', 'fixed_proj', 'amount_due_proj',
+                            'distribution_items', 'fixed_items'))
     try:
         from . import invoice_forecast
         basis = next((r for r in records

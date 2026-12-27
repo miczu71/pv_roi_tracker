@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.3.0 — 2026-12-27
+
+- Na górze panelu kafelek z przewidywaną fakturą za miesiąc; kliknięcie rozwija pełne wyliczenie (zużycie, energia, dystrybucja po strefach, opłaty stałe, depozyt).
+- Obok kafelek z szacowanym stanem depozytu (zastępuje dawne „Saldo depozytu”).
+- Na wierzchu 8 kafelków, pozostałe pod „Więcej” w czterech grupach; panel pamięta, czy sekcja była rozwinięta.
+- `/api/data`: prognoza faktury zawiera dodatkowo składniki wyliczenia. Kwoty i encje bez zmian.
+
 ## 1.2.0 — 2026-12-25
 
 - Nowy wskaźnik „Korzyść z baterii” (kafel, kolumna w tabeli miesięcznej, wykres): ile bateria dała względem sprzedaży zmagazynowanej nadwyżki po RCEm. Nie wchodzi do oszczędności ani ROI.

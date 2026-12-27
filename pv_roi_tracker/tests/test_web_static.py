@@ -196,7 +196,7 @@ def test_e3_summary_taryfa_invoices_wired():
         assert html.count(f'id="{i}"') == 1, i
     assert html.index('id="invoiceTableWrap"') < html.index('id="costBreakdownChart"') \
         < html.index('id="rateTrendChart"') < html.index('id="depositChart"')
-    assert 'function renderTaryfySummary' in js and 'function renderDepositTile' in js
+    assert 'function renderTaryfySummary' in js and 'function _invoiceCards' in js
     assert 'stepped: true' in js
 
 

@@ -164,42 +164,131 @@ window.addEventListener('hashchange', () => {
 });
 
 /* -- Summary cards -- */
-function renderCards(s) {
+const _CARD_GROUPS = [['fin', 'Finanse'], ['mies', 'Miesiące'], ['en', 'Energia'], ['bill', 'Rachunki i bateria']];
+const _CARDS_MORE_LS = 'pvroi.cardsMore';
+let _invOpen = false;
+
+// Kafelki faktury i depozytu: brak danych to „—”, nigdy 0.
+function _invoiceCards(dep) {
+  const ni = dep && dep.next_invoice;
+  const bal = dep ? (dep.balance_estimate ?? dep.balance_model) : null;
+  const month = ni && ni.billing_ym
+    ? new Date(ni.billing_ym + '-01T12:00:00').toLocaleDateString('pl-PL', { month: 'long' }) : null;
+  return [
+    { id: 'invTile', top: 1, lbl: 'Faktura' + (month ? ' za ' + month : '') + ' (szacunek)',
+      val: pln(ni ? ni.amount_due_proj : null, 2),
+      sub: ni ? 'spodziewana ' + _esc(ni.expected_issue || '—') + ' • po odjęciu depozytu ' + pln(ni.used, 2)
+              : 'brak danych o następnej fakturze' },
+    { top: 2, lbl: 'Depozyt teraz (szacunek)', val: pln(bal, 2),
+      sub: [ni ? 'po tej fakturze zostanie ' + pln(ni.after, 2) : '',
+            dep ? 'traci ważność za 3 mies.: ' + pln(dep.expiring_3m, 2) : ''].filter(Boolean).join(' • ') },
+  ];
+}
+
+// Rozpiska prognozy faktury krok po kroku.
+function _invoiceDetail(ni) {
+  if (!ni) return '<div class="inv-calc-note">Brak danych o następnej fakturze.</div>';
+  const row = (l, v, cls) => '<div class="inv-calc-row' + (cls ? ' ' + cls : '') + '"><span>' + l + '</span><span>' + v + '</span></div>';
+  const step = (title, body) => '<section><h4>' + title + '</h4>' + body + '</section>';
+  const missing = t => '<div class="inv-calc-note">Brak: ' + t + '.</div>';
+
+  let use;
+  if (ni.kwh == null) use = missing('zużycia z licznika');
+  else if (ni.days == null) use = row('pobrane w miesiącu (zamknięty)', kwh(ni.kwh), 'sum');
+  else use = row('pobrane ' + (ni.basis_ym === ni.billing_ym ? 'dotąd' : 'w ' + _esc(ni.basis_ym) + ' (tempo)') +
+      ' (' + ni.days + ' z ' + ni.days_in_month + ' dni)', kwh(ni.kwh_to_date)) +
+    row('przeliczone na cały miesiąc', kwh(ni.kwh), 'sum');
+
+  const energy = ni.energy_cost_proj == null
+    ? missing(ni.price_per_kwh == null ? 'ceny energii z ostatniej faktury' : 'zużycia')
+    : row(kwh(ni.kwh) + ' × ' + price(ni.price_per_kwh), pln(ni.energy_cost_proj, 2), 'sum') +
+      '<div class="inv-calc-note">cena brutto z faktury ' + _esc(ni.price_invoice || '—') + ', z opłatą handlową</div>';
+
+  const dist = !ni.distribution_items
+    ? missing(ni.kwh == null ? 'zużycia z licznika' : 'stawek albo podziału zużycia na strefy')
+    : ni.distribution_items.map(i =>
+        row(_esc(tfxZone(i.zone)) + ': ' + kwh(i.kwh) + ' × ' + price(i.rate), pln(i.amount, 2))).join('') +
+      row('razem', pln(ni.distribution_proj, 2), 'sum');
+
+  const fixed = !ni.fixed_items
+    ? missing('stawek opłat stałych')
+    : ni.fixed_items.map(i => row(_esc(tfxCompLabel(i.name)), pln(i.amount, 2))).join('') +
+      row('razem', pln(ni.fixed_proj, 2), 'sum');
+
+  const depo = (ni.available == null ? missing('zasilenia depozytu albo salda z ostatniej faktury') : '') + row('dostępne', pln(ni.available, 2)) +
+    row('zużyte na tę fakturę', ni.used == null ? '—' : '−' + pln(ni.used, 2), 'sum') +
+    row('zostanie', pln(ni.after, 2));
+
+  const total = row('energia + dystrybucja + opłaty stałe − depozyt', pln(ni.amount_due_proj, 2), 'total') +
+    '<div class="inv-calc-note">Spodziewana data: ' + _esc(ni.expected_issue || '—') + '. Szacunek: cena energii z ostatniej faktury' +
+    (ni.days == null ? '' : ', zużycie z dotychczasowego tempa') +
+    (ni.estimated ? ', zasilenie depozytu jeszcze niezamknięte' : '') +
+    '. Kwoty liczone z niezaokrąglonych wartości, możliwa różnica 1 gr.</div>';
+
+  return step('1. Zużycie', use) + step('2. Energia', energy) + step('3. Dystrybucja', dist) +
+    step('4. Opłaty stałe', fixed) + step('5. Depozyt', depo) + step('6. Do zapłaty', total);
+}
+
+function toggleInvoiceCalc() {
+  _invOpen = !_invOpen;
+  document.getElementById('invTile').setAttribute('aria-expanded', _invOpen);
+  document.getElementById('invCalc').hidden = !_invOpen;
+}
+
+function _cardHtml(c) {
+  const inner = '<div class="lbl">' + c.lbl + '</div><div class="val">' + c.val + '</div>' +
+    (c.sub ? '<div class="sub">' + c.sub + '</div>' : '');
+  if (c.id !== 'invTile') return '<div class="card ' + (c.cls || '') + '">' + inner + '</div>';
+  return '<button type="button" id="invTile" class="card card-btn" aria-expanded="' + _invOpen +
+    '" aria-controls="invCalc" onclick="toggleInvoiceCalc()">' + inner + '</button>';
+}
+
+function _initCardsMore() {
+  const more = document.getElementById('cardsMore');
+  try { more.open = localStorage.getItem(_CARDS_MORE_LS) === '1'; } catch (e) { /* brak localStorage */ }
+  more.addEventListener('toggle', () => {
+    try { localStorage.setItem(_CARDS_MORE_LS, more.open ? '1' : '0'); } catch (e) { /* ignoruj */ }
+  });
+}
+_initCardsMore();
+
+function renderCards(s, dep) {
   const roi = s.roi_pct;
   const bat = s.battery_arbitrage_savings || 0;
   const batCls = bat > 0 ? 'c-green' : '';
   const cards = [
-    { lbl: 'ROI',               val: pct(roi),                    cls: roi >= 100 ? 'c-green' : 'c-blue' },
-    { lbl: 'Laczny zwrot',      val: pln(s.total_return),         sub: 'subsydium ' + pln(s.subsidy) + ' + oszcz. ' + pln(s.total_savings) },
-    { lbl: 'Oszczednosci',      val: pln(s.total_savings),        sub: 'autokons. ' + pln(s.self_consumption_savings) + ' / sprzedaz ' + pln(s.feedin_revenue) + (bat !== 0 ? ' / efekt baterii ' + pln(bat) : '') },
-    { lbl: 'Pozostalo',         val: pln(s.remaining_to_recover), sub: 'inwestycja brutto ' + pln(s.gross_investment) },
-    { lbl: 'Srednia mies.',     val: pln(s.monthly_avg_savings),  sub: 'ost. ' + s.avg_window + ' mies.' },
-    { lbl: 'Splata', val: s.payback_date || '—', sub: (s.years_to_payback != null ? 'za ' + num(s.years_to_payback, 1) + ' lat' : '') + (s.payback_date_p10 && s.payback_date_p90 ? '  •  P10: ' + s.payback_date_p10.slice(0,7) + '  P90: ' + s.payback_date_p90.slice(0,7) : '') },
-    { lbl: 'Produkcja lacznie', val: kwh(s.total_produced_kwh),   sub: 'uzysk ' + num(s.specific_yield, 0) + ' kWh/kWp' },
-    bat !== 0 ? { lbl: 'Efekt baterii', val: pln(bat, 2), sub: 'różnica cen ładowania i rozładowania; ujemny nie oznacza, że bateria przynosi stratę', cls: batCls } : null,
-    s.battery_benefit != null ? { lbl: 'Korzyść z baterii', val: pln(s.battery_benefit, 2), sub: 'wobec sprzedaży nadwyżki (' + s.battery_benefit_months + ' mies.' + (s.battery_benefit_12m != null ? '; ost. 12 z danymi: ' + pln(s.battery_benefit_12m) : '') + '), poza sumą ROI', cls: s.battery_benefit > 0 ? 'c-green' : '' } : null,
-    bat !== 0 && s.total_savings > 0 ? { lbl: 'Udział baterii', val: pct(bat / s.total_savings * 100), sub: 'bateria w łącznych oszczędnościach', cls: batCls } : null,
-    s.best_month  ? { lbl: 'Najlepszy miesiac',  val: pln(s.best_month.savings),  sub: s.best_month.label,  cls: 'c-green' } : null,
-    s.worst_month ? { lbl: 'Najslabszy miesiac', val: pln(s.worst_month.savings), sub: s.worst_month.label } : null,
-    s.solcast_projected_kwh != null ? { lbl: 'Prognoza produkcji', val: kwh(s.solcast_projected_kwh), sub: 'produkcja + Solcast 7 dni' } : null,
-    s.projected_month_savings_pln != null ? { lbl: 'Prognoza oszcz. (mies.)', val: pln(s.projected_month_savings_pln), sub: 'Solcast × sr. zl/kWh (mies.)', cls: 'c-green' } : null,
+    ..._invoiceCards(dep),
+    { top: 5, lbl: 'ROI',               val: pct(roi),                    cls: roi >= 100 ? 'c-green' : 'c-blue' },
+    { g: 'fin', lbl: 'Laczny zwrot',      val: pln(s.total_return),         sub: 'subsydium ' + pln(s.subsidy) + ' + oszcz. ' + pln(s.total_savings) },
+    { top: 4, lbl: 'Oszczednosci',      val: pln(s.total_savings),        sub: 'autokons. ' + pln(s.self_consumption_savings) + ' / sprzedaz ' + pln(s.feedin_revenue) + (bat !== 0 ? ' / efekt baterii ' + pln(bat) : '') },
+    { top: 6, lbl: 'Pozostalo',         val: pln(s.remaining_to_recover), sub: 'inwestycja brutto ' + pln(s.gross_investment) },
+    { g: 'mies', lbl: 'Srednia mies.',     val: pln(s.monthly_avg_savings),  sub: 'ost. ' + s.avg_window + ' mies.' },
+    { top: 7, lbl: 'Splata', val: s.payback_date || '—', sub: (s.years_to_payback != null ? 'za ' + num(s.years_to_payback, 1) + ' lat' : '') + (s.payback_date_p10 && s.payback_date_p90 ? '  •  P10: ' + s.payback_date_p10.slice(0,7) + '  P90: ' + s.payback_date_p90.slice(0,7) : '') },
+    { g: 'en', lbl: 'Produkcja lacznie', val: kwh(s.total_produced_kwh),   sub: 'uzysk ' + num(s.specific_yield, 0) + ' kWh/kWp' },
+    bat !== 0 ? { g: 'bill', lbl: 'Efekt baterii', val: pln(bat, 2), sub: 'różnica cen ładowania i rozładowania; ujemny nie oznacza, że bateria przynosi stratę', cls: batCls } : null,
+    s.battery_benefit != null ? { top: 8, lbl: 'Korzyść z baterii', val: pln(s.battery_benefit, 2), sub: 'wobec sprzedaży nadwyżki (' + s.battery_benefit_months + ' mies.' + (s.battery_benefit_12m != null ? '; ost. 12 z danymi: ' + pln(s.battery_benefit_12m) : '') + '), poza sumą ROI', cls: s.battery_benefit > 0 ? 'c-green' : '' } : null,
+    bat !== 0 && s.total_savings > 0 ? { g: 'bill', lbl: 'Udział baterii', val: pct(bat / s.total_savings * 100), sub: 'bateria w łącznych oszczędnościach', cls: batCls } : null,
+    s.best_month  ? { g: 'mies', lbl: 'Najlepszy miesiac',  val: pln(s.best_month.savings),  sub: s.best_month.label,  cls: 'c-green' } : null,
+    s.worst_month ? { g: 'mies', lbl: 'Najslabszy miesiac', val: pln(s.worst_month.savings), sub: s.worst_month.label } : null,
+    s.solcast_projected_kwh != null ? { g: 'en', lbl: 'Prognoza produkcji', val: kwh(s.solcast_projected_kwh), sub: 'produkcja + Solcast 7 dni' } : null,
+    s.projected_month_savings_pln != null ? { g: 'mies', lbl: 'Prognoza oszcz. (mies.)', val: pln(s.projected_month_savings_pln), sub: 'Solcast × sr. zl/kWh (mies.)', cls: 'c-green' } : null,
     // Financial analysis
-    s.real_roi_pct != null ? { lbl: 'ROI realny', val: pct(s.real_roi_pct), sub: 'w zł z daty uruchomienia, po inflacji ' + num(s.cumulative_inflation_pct, 1) + '% (' + (s.inflation_source && s.inflation_source !== 'flat fallback' ? 'GUS' : 'szacunek') + ((s.inflation_source || '').match(/, szacunek od \d{4}-\d{2}/) || [''])[0] + ')', cls: s.real_roi_pct >= 100 ? 'c-green' : 'c-blue' } : null,
-    s.cumulative_inflation_pct != null ? { lbl: 'Inflacja skumulowana', val: pct(s.cumulative_inflation_pct), sub: 'od uruchomienia · ' + (s.inflation_source || 'szacunek') } : null,
-    s.npv != null ? { lbl: 'NPV @ 4%', val: pln(s.npv), sub: 'stopa dyskontowa 4%' +
+    s.real_roi_pct != null ? { g: 'fin', lbl: 'ROI realny', val: pct(s.real_roi_pct), sub: 'w zł z daty uruchomienia, po inflacji ' + num(s.cumulative_inflation_pct, 1) + '% (' + (s.inflation_source && s.inflation_source !== 'flat fallback' ? 'GUS' : 'szacunek') + ((s.inflation_source || '').match(/, szacunek od \d{4}-\d{2}/) || [''])[0] + ')', cls: s.real_roi_pct >= 100 ? 'c-green' : 'c-blue' } : null,
+    s.cumulative_inflation_pct != null ? { g: 'fin', lbl: 'Inflacja skumulowana', val: pct(s.cumulative_inflation_pct), sub: 'od uruchomienia · ' + (s.inflation_source || 'szacunek') } : null,
+    s.npv != null ? { g: 'fin', lbl: 'NPV @ 4%', val: pln(s.npv), sub: 'stopa dyskontowa 4%' +
       ((s.replacements_applied || []).length ? ', z wymianą: ' + _replList(s.replacements_applied) : ', bez kosztów wymiany baterii i falownika') +
       ((s.replacements_ignored || []).length ? ', poza horyzontem: ' + s.replacements_ignored.map(r => r.year).join(', ') : ''), cls: s.npv >= 0 ? 'c-green' : '' } : null,
-    s.irr_pct != null ? { lbl: 'IRR', val: pct(s.irr_pct), sub: 'wewnętrzna stopa zwrotu', cls: 'c-green' } : null,
-    s.counterfactual_delta != null ? { lbl: 'vs Obligacje 10Y', val: pln(s.counterfactual_delta), sub: 'gotówka z PV do dziś vs obligacja 5,5%, bez wartości instalacji', cls: s.counterfactual_delta >= 0 ? 'c-green' : '' } : null,
-    { lbl: 'Zysk netto', val: pln(s.net_profit || 0), cls: (s.net_profit || 0) > 0 ? 'c-green' : '', sub: (s.net_profit || 0) > 0 ? 'ponad inwestycje brutto' : 'przed splata' },
-    s.self_sufficiency_avg != null ? { lbl: 'Autarkia', val: pct(s.self_sufficiency_avg), sub: 'udzial autokonsumpcji' } : null,
-    s.self_consumption_rate_pct != null ? { lbl: 'Autokonsumpcja', val: fmt(s.self_consumption_rate_pct, 1, '%'), sub: 'udział produkcji zużytej na miejscu' } : null,
-    s.co2_avoided_kg != null && s.co2_avoided_kg > 0 ? { lbl: 'CO₂ unikniete', val: s.co2_avoided_kg >= 1000 ? fmt(s.co2_avoided_kg / 1000, 2, 't') : fmt(s.co2_avoided_kg, 0, 'kg'), sub: (() => { const trees = Math.round(s.co2_avoided_kg / 21); const km = Math.round(s.co2_avoided_kg / 0.21); return 'KOBiZE  •  ≈' + trees + ' drzew  •  ≈' + km + ' km autem'; })(), cls: 'c-green' } : null,
-    s.yoy_yield_delta_pct != null ? { lbl: 'Produkcja r/r', val: fmt(s.yoy_yield_delta_pct, 1, '%'), sub: 'te same miesiące rok do roku', cls: s.yoy_yield_delta_pct >= 0 ? 'c-green' : '' } : null,
+    s.irr_pct != null ? { g: 'fin', lbl: 'IRR', val: pct(s.irr_pct), sub: 'wewnętrzna stopa zwrotu', cls: 'c-green' } : null,
+    s.counterfactual_delta != null ? { g: 'fin', lbl: 'vs Obligacje 10Y', val: pln(s.counterfactual_delta), sub: 'gotówka z PV do dziś vs obligacja 5,5%, bez wartości instalacji', cls: s.counterfactual_delta >= 0 ? 'c-green' : '' } : null,
+    { g: 'fin', lbl: 'Zysk netto', val: pln(s.net_profit || 0), cls: (s.net_profit || 0) > 0 ? 'c-green' : '', sub: (s.net_profit || 0) > 0 ? 'ponad inwestycje brutto' : 'przed splata' },
+    s.self_sufficiency_avg != null ? { g: 'en', lbl: 'Autarkia', val: pct(s.self_sufficiency_avg), sub: 'udzial autokonsumpcji' } : null,
+    s.self_consumption_rate_pct != null ? { g: 'en', lbl: 'Autokonsumpcja', val: fmt(s.self_consumption_rate_pct, 1, '%'), sub: 'udział produkcji zużytej na miejscu' } : null,
+    s.co2_avoided_kg != null && s.co2_avoided_kg > 0 ? { g: 'en', lbl: 'CO₂ unikniete', val: s.co2_avoided_kg >= 1000 ? fmt(s.co2_avoided_kg / 1000, 2, 't') : fmt(s.co2_avoided_kg, 0, 'kg'), sub: (() => { const trees = Math.round(s.co2_avoided_kg / 21); const km = Math.round(s.co2_avoided_kg / 0.21); return 'KOBiZE  •  ≈' + trees + ' drzew  •  ≈' + km + ' km autem'; })(), cls: 'c-green' } : null,
+    s.yoy_yield_delta_pct != null ? { g: 'en', lbl: 'Produkcja r/r', val: fmt(s.yoy_yield_delta_pct, 1, '%'), sub: 'te same miesiące rok do roku', cls: s.yoy_yield_delta_pct >= 0 ? 'c-green' : '' } : null,
     // v0.27.0: rachunek bez PV vs z PV
-    s.bill_comparison && s.bill_comparison.total_saved > 0 ? { lbl: 'Zaoszcz. na rachunku', val: pln(s.bill_comparison.total_saved), sub: 'łącznie gdyby nie było PV  •  śr. o ' + fmt(s.bill_comparison.avg_savings_pct, 0, '%') + ' taniej', cls: 'c-green' } : null,
-    s.bill_comparison && s.bill_comparison.total_with_pv != null ? { lbl: 'Rachunek z PV', val: pln(s.bill_comparison.total_with_pv), sub: 'suma opłacona Tauronowi za cały okres', cls: '' } : null,
-    { lbl: 'Koszt netto sieci', val: pln(s.net_grid_cost_total), sub: 'zakup − sprzedaz lacznie' },
+    s.bill_comparison && s.bill_comparison.total_saved > 0 ? { g: 'bill', lbl: 'Zaoszcz. na rachunku', val: pln(s.bill_comparison.total_saved), sub: 'łącznie gdyby nie było PV  •  śr. o ' + fmt(s.bill_comparison.avg_savings_pct, 0, '%') + ' taniej', cls: 'c-green' } : null,
+    s.bill_comparison && s.bill_comparison.total_with_pv != null ? { g: 'bill', lbl: 'Rachunek z PV', val: pln(s.bill_comparison.total_with_pv), sub: 'suma opłacona Tauronowi za cały okres', cls: '' } : null,
+    { g: 'bill', lbl: 'Koszt netto sieci', val: pln(s.net_grid_cost_total), sub: 'zakup − sprzedaz lacznie' },
     (() => {
       const mp = s.month_progress;
       if (!mp || !s.monthly_avg_savings) return null;
@@ -208,17 +297,22 @@ function renderCards(s) {
         + (pace ? '  •  ' + pace : '')
         + (mp.pace_vs_avg_pct != null ? '  •  ' + pct(mp.pace_vs_avg_pct) + ' sr.' : '');
       const cls = mp.pace_vs_avg_pct != null && mp.pace_vs_avg_pct >= 100 ? 'c-green' : '';
-      return { lbl: 'Postep miesiaca', val: pln(mp.savings_so_far), sub, cls };
+      return { top: 3, lbl: 'Postep miesiaca', val: pln(mp.savings_so_far), sub, cls };
     })(),
   ].filter(Boolean);
 
-  document.getElementById('cards').innerHTML = cards.map(c =>
-    '<div class="card ' + (c.cls||'') + '">' +
-      '<div class="lbl">' + c.lbl + '</div>' +
-      '<div class="val">' + c.val + '</div>' +
-      (c.sub ? '<div class="sub">' + c.sub + '</div>' : '') +
-    '</div>'
-  ).join('');
+  const top = cards.filter(c => c.top).sort((x, y) => x.top - y.top);
+  // Panel rozpiski w siatce (grid-auto-flow: dense) ląduje pod rzędem kafelka faktury.
+  document.getElementById('cards').innerHTML = top.map((c, i) => _cardHtml(c) + (i === 0
+    ? '<div id="invCalc" class="inv-calc"' + (_invOpen ? '' : ' hidden') + '>' + _invoiceDetail(dep && dep.next_invoice) + '</div>'
+    : '')).join('');
+
+  const rest = cards.filter(c => !top.includes(c));
+  document.getElementById('cardsMoreN').textContent = rest.length;
+  document.getElementById('cardsMoreBody').innerHTML = _CARD_GROUPS.map(([g, title]) => {
+    const list = rest.filter(c => c.g === g);
+    return list.length ? '<h3>' + title + '</h3><div class="cards">' + list.map(_cardHtml).join('') + '</div>' : '';
+  }).join('');
 }
 
 
@@ -2539,7 +2633,7 @@ async function loadData() {
       ? d.summary.total_produced_kwh / d.summary.specific_yield
       : 6.72;
 
-    renderCards(d.summary);
+    renderCards(d.summary, d.deposit);
     renderBarChart(d.records);
     renderRcemChart(d.records);
     renderAutarkiaChart(d.records);
@@ -2573,7 +2667,6 @@ async function loadData() {
     _populateSankeySelect(d.records);
     try { redrawSankey(); } catch (e) { console.warn('sankey:', e); }
     renderDepositSection(d.deposit, d.invoices || []);
-    renderDepositTile(d.deposit);
     // v0.27.0: nowe wykresy
     renderBillChart(d.records);
     renderCo2Chart(d.records, d.summary.co2_factor_kg_kwh || 0.597);
@@ -2936,7 +3029,7 @@ function _renderInvKpiCards(invoices, tariffDrift, records, rateTrend, deposit) 
   html += '<div style="' + kpiStyle + '">' + lbl('Efektywna cena brutto') +
     val(eff != null ? Number(eff).toFixed(4) + ' zł/kWh' : '—') + '</div>';
 
-  // Depozyt: saldo jak w kaflu karty głównej (renderDepositTile)
+  // Depozyt: saldo jak w kaflu karty głównej (_invoiceCards)
   const depBal = deposit ? (deposit.balance_estimate ?? deposit.balance_model) : null;
   const depUsed = latest ? (latest.month_total ? latest.month_total.deposit_used : latest.deposit_used) : null;
   html += '<div style="' + kpiStyle + '">' + lbl('Saldo depozytu') +
@@ -4865,23 +4958,6 @@ async function renderTaryfySummary() {
   const t4 = tile('Rekomendacja', '', '', 'tsum-reco').replace('<div class="tsum-val"></div>',
     '<div class="tsum-reco-txt">' + _esc(simOk ? _tsumRecoText(sim.value) : '—') + '</div>');
   el.innerHTML = t1 + t2 + t3 + t4;
-}
-
-/* -- Kafel „Saldo depozytu” w karcie głównej PV ROI (idempotentny) -- */
-function renderDepositTile(dep) {
-  const wrap = document.getElementById('cards');
-  if (!wrap) return;
-  const old = document.getElementById('depositTile');
-  if (old) old.remove();
-  if (!dep) return;
-  const bal = dep.balance_estimate != null ? dep.balance_estimate : dep.balance_model;
-  const card = document.createElement('div');
-  card.className = 'card';
-  card.id = 'depositTile';
-  card.innerHTML = '<div class="lbl">Saldo depozytu</div><div class="val">' + pln(bal, 2) + '</div>' +
-    '<div class="sub">traci ważność za 3 mies.: ' + pln(dep.expiring_3m, 2) + '</div>';
-  const ref = wrap.children[4];   // po czterech pierwszych kartach (ROI…Pozostało)
-  if (ref) wrap.insertBefore(card, ref); else wrap.appendChild(card);
 }
 
 /* Wykresy w zwiniętych <details> mają zerowy rozmiar — po otwarciu przelicz */

@@ -557,7 +557,8 @@ def test_attach_invoice_forecast_wyjatek_daje_none(caplog):
 
     main_module._attach_invoice_forecast(result, [], boom)
     assert result.next_invoice == {'used': 3.0, 'basis_ym': None, 'distribution_proj': None,
-                                   'fixed_proj': None, 'amount_due_proj': None}
+                                   'fixed_proj': None, 'amount_due_proj': None,
+                                   'distribution_items': None, 'fixed_items': None}
     assert 'Prognoza faktury' in caplog.text
 
 

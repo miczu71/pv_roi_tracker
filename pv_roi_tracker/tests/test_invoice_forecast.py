@@ -104,7 +104,8 @@ def test_kwota_nie_schodzi_ponizej_zera(catalog):
 
 def test_dzien_sprzed_katalogu_to_none(catalog):
     out = forecast_amount(_ni(billing_ym='2020-01'), _rec(peak=1, offpeak=1), _module(catalog))
-    assert out == {'distribution_proj': None, 'fixed_proj': None, 'amount_due_proj': None}
+    assert out == {'distribution_proj': None, 'fixed_proj': None, 'amount_due_proj': None,
+                   'distribution_items': None, 'fixed_items': None}
 
 
 def test_period_on_uwzglednia_korekty(catalog):
@@ -118,3 +119,21 @@ def test_period_on_uwzglednia_korekty(catalog):
 def test_brakujaca_strefa_to_none_a_nie_cale_kwh_w_drugiej(catalog, record):
     out = forecast_amount(_ni(), record, _module(catalog))
     assert out['distribution_proj'] is None and out['amount_due_proj'] is None
+
+
+def test_pozycje_sumuja_sie_do_skladnikow(catalog):
+    out = forecast_amount(_ni(), _rec(peak=159, offpeak=545), _module(catalog))
+    items = out['distribution_items']
+    assert {i['zone']: i['kwh'] for i in items} == {'peak': 159.0, 'offpeak': 545.0}
+    assert sum(i['amount'] for i in items) == pytest.approx(out['distribution_proj'], abs=0.01)
+    for i in items:
+        assert i['kwh'] * i['rate'] == pytest.approx(i['amount'], abs=0.05)
+    names = [i['name'] for i in out['fixed_items']]
+    assert 'sales_fee' not in names
+    assert sum(i['amount'] for i in out['fixed_items']) == pytest.approx(out['fixed_proj'], abs=0.02)
+
+
+def test_brak_podzialu_nie_daje_pozycji_dystrybucji(catalog):
+    out = forecast_amount(_ni(), None, _module(catalog))
+    assert out['distribution_items'] is None
+    assert out['fixed_items']

@@ -436,6 +436,9 @@ def test_next_invoice_takes_whole_remaining_balance():
     # 240 kWh / 12 dni × 31 dni × (55 zł / 50 kWh)
     assert nxt['energy_cost_proj'] == pytest.approx(682.0)
     assert (nxt['kwh'], nxt['basis_ym']) == (pytest.approx(620.0), '2026-12')
+    assert (nxt['kwh_to_date'], nxt['days'], nxt['days_in_month']) == (pytest.approx(240.0), 12, 31)
+    assert nxt['price_per_kwh'] == pytest.approx(1.1)
+    assert nxt['price_invoice'] == out.shadow[-1]['invoice_number']
     assert nxt['used'] == pytest.approx(40.0)
     assert nxt['after'] == pytest.approx(0.0)
     assert nxt['pending_after'] == pytest.approx(1.5)
@@ -711,3 +714,17 @@ def test_next_invoice_basis_is_closed_month_or_none():
     nxt = calculate(records, invoices, today=date(2027, 1, 5)).next_invoice
     assert nxt['billing_ym'] == closed_ym
     assert (nxt['kwh'], nxt['basis_ym']) == (123.46, closed_ym)
+    assert (nxt['kwh_to_date'], nxt['days']) == (123.46, None)
+
+
+def test_next_invoice_days_in_month_dotyczy_miesiaca_bazowego():
+    records, invoices = _season_fixture()
+    records.append(_rec(2027, 2))
+    closed = records[-2]
+    closed.purchased_kwh = None
+    records[-1].purchased_kwh = 280.0
+    nxt = calculate(records, invoices, today=date(2027, 2, 28)).next_invoice
+    assert nxt['billing_ym'] == f'{closed.year}-{closed.month:02d}'
+    assert nxt['basis_ym'] == '2027-02'
+    assert (nxt['days'], nxt['days_in_month']) == (28, 28)
+    assert nxt['kwh'] == pytest.approx(10.0 * calendar.monthrange(closed.year, closed.month)[1])

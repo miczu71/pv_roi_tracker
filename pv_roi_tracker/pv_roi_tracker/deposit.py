@@ -296,17 +296,21 @@ def _next_invoice(
     # Koszt energii: zużycie × cena z ostatniej faktury. Zamknięty miesiąc z rekordem
     # bierze jego zużycie, inaczej dzienne tempo z bieżącego miesiąca.
     y, m = int(billing_ym[:4]), int(billing_ym[5:7])
-    kwh = basis_ym = None
+    kwh = basis_ym = kwh_to_date = days = None
+    days_in_month = calendar.monthrange(today.year, today.month)[1]   # miesiąca bazowego tempa
     closed = by_ym.get(billing_ym) if billing_ym < current_ym else None
     curr = by_ym.get(current_ym)
     if closed is not None and closed.purchased_kwh is not None:
         kwh, basis_ym = closed.purchased_kwh, billing_ym
+        kwh_to_date = kwh
     elif curr is not None and curr.purchased_kwh is not None:
-        kwh = curr.purchased_kwh / today.day * calendar.monthrange(y, m)[1]
+        kwh_to_date, days = curr.purchased_kwh, today.day
+        kwh = kwh_to_date / days * calendar.monthrange(y, m)[1]
         basis_ym = current_ym
     sale = last_inv.get('energy_sale_gross_pln')
     imported = last_inv.get('imported_kwh')
-    cost = round(kwh * sale / imported, 2) if kwh is not None and sale is not None and imported else None
+    price = sale / imported if sale is not None and imported else None
+    cost = round(kwh * sale / imported, 2) if kwh is not None and price is not None else None
 
     used = after = pending_after = None
     if available is not None and cost is not None:
@@ -321,6 +325,11 @@ def _next_invoice(
         'estimated': estimated,
         'kwh': _r2(kwh),
         'basis_ym': basis_ym,
+        'kwh_to_date': _r2(kwh_to_date),
+        'days': days,
+        'days_in_month': days_in_month,
+        'price_per_kwh': None if price is None else round(price, 4),
+        'price_invoice': last.get('invoice_number'),
         'available': available,
         'energy_cost_proj': cost,
         'used': used,
