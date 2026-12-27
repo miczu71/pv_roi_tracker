@@ -115,6 +115,12 @@ class DepositResult:
     daily: Optional[list] = None                   # [{date, tauron, earned}]; None bez daily_export
 
 
+def invoice_price(inv: dict) -> Optional[float]:
+    """Cena energii brutto zł/kWh z faktury, albo None."""
+    sale, imported = inv.get('energy_sale_gross_pln'), inv.get('imported_kwh')
+    return sale / imported if sale is not None and imported else None
+
+
 def _ym_str(d: date) -> str:
     return f'{d.year}-{d.month:02d}'
 
@@ -273,8 +279,10 @@ def _unposted(accrued_by_ym: dict, cutoff_ym: str, current_ym: str,
 def _next_invoice(
     shadow: list, settlements: list, records: list, accrued_by_ym: dict, lag: int,
     today: date, curr_accrual: Optional[float], issue_dates: dict,
+    kwh_projection: Optional[float] = None, price_override: Optional[float] = None,
 ) -> Optional[dict]:
-    """Prognoza następnej faktury. Czego nie da się policzyć, to None."""
+    """Prognoza następnej faktury. Czego nie da się policzyć, to None.
+    `kwh_projection` i `price_override` podmieniają tempo i cenę (`forecast_methods`)."""
     if not shadow:
         return None
     last, last_inv = shadow[-1], settlements[-1][1]
@@ -306,11 +314,16 @@ def _next_invoice(
     elif curr is not None and curr.purchased_kwh is not None:
         kwh_to_date, days = curr.purchased_kwh, today.day
         kwh = kwh_to_date / days * calendar.monthrange(y, m)[1]
+        if kwh_projection is not None and billing_ym == current_ym:
+            kwh = kwh_projection
         basis_ym = current_ym
     sale = last_inv.get('energy_sale_gross_pln')
     imported = last_inv.get('imported_kwh')
-    price = sale / imported if sale is not None and imported else None
+    price = invoice_price(last_inv)
     cost = round(kwh * sale / imported, 2) if kwh is not None and price is not None else None
+    if price_override is not None:
+        price = price_override
+        cost = None if kwh is None else round(kwh * price, 2)
 
     used = after = pending_after = None
     if available is not None and cost is not None:
@@ -436,6 +449,8 @@ def calculate(
     issue_dates: Optional[dict] = None,
     daily_export: Optional[dict] = None,
     price_by_month: Optional[dict] = None,
+    kwh_projection: Optional[float] = None,
+    price_override: Optional[float] = None,
 ) -> DepositResult:
     """Ledger FIFO z przedawnieniem + prognoza.
 
@@ -447,6 +462,8 @@ def calculate(
         issue_dates:  {numer faktury: date wystawienia}
         daily_export: {date: kWh oddane do sieci}
         price_by_month: {YYYY-MM: zł/kWh} (RCEm lub szacunek bieżącego miesiąca)
+        kwh_projection: zużycie bieżącego miesiąca zamiast dziennego tempa [kWh]
+        price_override: cena energii zamiast ceny z ostatniej faktury [zł/kWh brutto]
     """
     if today is None:
         today = date.today()
@@ -670,7 +687,8 @@ def calculate(
             curr_accrual = next((r.feedin_revenue_pln for r in records
                                  if (r.year, r.month) == today_ym), None)
         next_invoice = _next_invoice(shadow, settlements, records, accrued_by_ym, posting_lag,
-                                     today, curr_accrual, issue_dates)
+                                     today, curr_accrual, issue_dates,
+                                     kwh_projection, price_override)
         missing = {_ym_str(date(r.year, r.month, 1)) for r in records
                    if r.feedin_revenue_pln is None and (r.year, r.month) < today_ym}
         if curr_accrual is None:

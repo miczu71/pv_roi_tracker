@@ -26,6 +26,10 @@ Tabs: **Historia miesięczna** · **Prognoza spłaty** (wachlarz spłaty P10–P
 
 Karta **Następna faktura** szacuje kwotę do zapłaty: energia (cena z ostatniej faktury) + dystrybucja i opłaty stałe (cennik z prognozowanego miesiąca) − depozyt. Ta sama wartość trafia do `sensor.pv_roi_tracker_pv_next_invoice_amount`; brak danych daje brak wartości, nie 0. Gdy zaczyna obowiązywać cennik nowszy niż ostatnia faktura, encje stawek biorą cennik, aż przyjdzie faktura z nowego okresu.
 
+### Trafność prognoz (od 1.4.0)
+
+Każda prognoza faktury jest zapisywana w `/data/forecast_history.json`, a po przyjściu faktury oceniana (decyduje prognoza z ostatniego dnia miesiąca). Zakładka **Trafność prognoz** pokazuje błąd w zł i %, jego składniki, wnioski oraz działającą metodę liczenia zużycia (dzisiejsze tempo, kształt z zeszłego roku, ostatnie 7 dni) i ceny energii (ostatnia faktura, cennik, średnia z 3 faktur). Metoda zmienia się sama po co najmniej 6 wspólnych miesiącach, błędzie mniejszym o ≥10% i wygranej w ≥60% z nich; „Zawsze po staremu” wyłącza wybór. Endpointy: `GET /api/forecast_score`, `POST /api/forecast_method`.
+
 ### Faktury — składniki kosztów, korekty i trwałe PDF-y
 
 Parser wyciąga z faktury Tauron nie tylko stawki jednostkowe, ale też realne kwoty złotówkowe ("wartość netto") dla energii, składnika zmiennego sieciowego, jakościowej, OZE i kogeneracji, oraz opłatę przejściową/handlową i akcyzę, jeśli występują. Zakładka Faktury pokazuje **rozbicie kosztów** — tabelę sum per składnik (z % udziału) i wykres słupkowy skumulowany per miesiąc, z przełącznikiem **Netto / Brutto**. Faktury przetworzone przed wprowadzeniem realnych kwot (lub bez odnalezionej kolumny wartości) dolicza się ze stawki × kWh — UI sygnalizuje to notatką.
@@ -276,6 +280,7 @@ Add `https://github.com/miczu71/pv_roi_tracker` in **Settings → Add-ons → Ad
 | `/data/rcem_corrections.json` | History of PSE price corrections |
 | `/data/rce_hourly.json` | Hourly RCE price cache + frozen monthly RCE-vs-RCEm results |
 | `/data/invoices.json` | Parsed Tauron invoices |
+| `/data/forecast_history.json` | Zapisane prognozy faktury, tryb wyboru metody, wysłane powiadomienia o ocenie |
 | `/data/tariff_config.json` | Ręczne wpisy stawek taryfy (lista datowanych wpisów; seed tworzony przy 1. starcie) |
 | `/data/invoice_layouts.json` | Learned invoice parser patterns |
 | `/data/cpi_history.json` | GUS CPI chain index |

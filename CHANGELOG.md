@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.4.0 — 2026-12-27
+
+- Wyliczenie faktury to tabela z porównaniem do faktur za ten sam miesiąc rok wcześniej.
+- Prognozy są zapisywane i oceniane po fakturze: nowy kafel „Prognoza a faktura” i zakładka „Trafność prognoz” (błąd składników, wykres, wnioski). Przeszłe miesiące są odtworzone i oznaczone.
+- Sposób liczenia zużycia i ceny wybiera się sam, gdy inna metoda myli się wyraźnie mniej; przełącznik „Zawsze po staremu”.
+- Powiadomienie o trafności po każdej nowej fakturze (`notify.kacper`).
+- Poprawka: nieudane powiadomienie o fakturach taryf nie jest już uznawane za wysłane.
+
 ## 1.3.0 — 2026-12-27
 
 - Na górze panelu kafelek z przewidywaną fakturą za miesiąc; kliknięcie rozwija pełne wyliczenie (zużycie, energia, dystrybucja po strefach, opłaty stałe, depozyt).

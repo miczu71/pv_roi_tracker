@@ -624,3 +624,115 @@ def test_replacement_options_reach_roi_kwargs():
          'from pv_roi_tracker import main; print("R=", main.roi_kwargs()["replacements"])'],
         env=env, cwd=Path(__file__).parents[1], capture_output=True, text=True, check=True).stdout
     assert 'R= [(2035, 8000.0), (2038, 4000.0)]' in out
+
+
+def test_update_forecast_history_zapisuje_i_zamraza_po_fakturze(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from pv_roi_tracker import forecast_history, web
+
+    path = tmp_path / 'h.json'
+    pushed = []
+    monkeypatch.setattr(main_module, 'FORECAST_HISTORY_PATH', path)
+    monkeypatch.setattr(web, 'update_forecast_score', pushed.append)
+    result = SimpleNamespace(next_invoice={'billing_ym': '2026-11', 'amount_due_proj': 50.0})
+    module = lambda: SimpleNamespace(vat=1.23)
+
+    main_module._update_forecast_history(result, {}, module, None, date(2026, 11, 30))
+    assert forecast_history.load(path)['2026-11']['2026-11-30']['amount_due'] == 50.0
+
+    invoiced = {'2026-11': {'amount_due_pln': 40.0}}
+    main_module._update_forecast_history(result, invoiced, module, None, date(2026, 12, 9))
+    assert list(forecast_history.load(path)['2026-11']) == ['2026-11-30']
+    assert pushed[-1]['months'][0]['diff'] == 10.0
+
+
+def test_update_forecast_history_blad_nie_wychodzi(monkeypatch, caplog):
+    main_module._update_forecast_history(None, {}, lambda: (_ for _ in ()).throw(RuntimeError('x')),
+                                         None, date(2026, 11, 30))
+    assert 'nie powiodły się' in caplog.text
+    assert main_module._job_health['forecast_score']['ok'] is False
+
+
+def test_run_forecast_backfill_raz_i_ponawia_po_bledzie(monkeypatch, tmp_path):
+    from pv_roi_tracker import forecast_backfill, forecast_history, historic_store, invoice_store, live_reader
+
+    path = tmp_path / 'h.json'
+    calls, hourly = [], {}
+    monkeypatch.setattr(main_module, 'FORECAST_HISTORY_PATH', path)
+    monkeypatch.setattr(main_module, '_issue_dates', lambda: None)
+    monkeypatch.setattr(historic_store, 'load', lambda p: [])
+    monkeypatch.setattr(invoice_store, 'load', lambda p: {})
+    monkeypatch.setattr(live_reader, 'get_hourly_energy', lambda start: hourly)
+    result = [([], {}, 1), ([], {}, 0)]
+    monkeypatch.setattr(forecast_backfill, 'reconstruct',
+                        lambda *a: calls.append(1) or result[len(calls) - 1])
+    run = lambda: main_module._run_forecast_backfill(lambda: None, date(2026, 11, 30))
+
+    run()                                   # brak statystyk
+    assert not calls and main_module._job_health['forecast_backfill']['ok'] is False
+    hourly['2026-11-01T00'] = (0.0, 1.0)
+    run()                                   # dzień z błędem — bez znacznika
+    assert forecast_history.backfill_version(path) is None
+    run()
+    run()                                   # już zrobione
+    assert len(calls) == 2
+    assert forecast_history.backfill_version(path) == forecast_backfill.VERSION
+
+
+def test_api_forecast_score():
+    from pv_roi_tracker import web
+
+    web.update_forecast_score({'months': []})
+    body = web.app.test_client().get('/api/forecast_score').get_json()
+    assert body == {'ok': True, 'data': {'months': []}}
+    web.update_forecast_score(None)
+
+
+def test_apply_forecast_method_przelicza_i_opisuje(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from pv_roi_tracker import forecast_methods
+
+    monkeypatch.setattr(main_module, 'FORECAST_HISTORY_PATH', tmp_path / 'h.json')
+    monkeypatch.setattr(main_module, '_forecast_days', lambda today: {'x': []})
+    monkeypatch.setattr(forecast_methods, 'evaluate', lambda *a: {'mode': a[3]})
+    meta = {'methods': {'kwh': 'shape', 'price': 'last_invoice'}}
+    monkeypatch.setattr(forecast_methods, 'overrides',
+                        lambda *a, **kw: ({'kwh_projection': 7.0}, meta))
+    base = SimpleNamespace(next_invoice={'kwh': 1.0, 'basis_ym': None})
+
+    def recalc(**kw):
+        return SimpleNamespace(next_invoice={'kwh': kw['kwh_projection']})
+
+    result, report = main_module._apply_forecast_method(
+        base, {}, lambda: None, [], date(2026, 11, 10), recalc)
+    assert result.next_invoice == {'kwh': 7.0, **meta}
+    assert report == {'mode': 'auto'}
+
+
+def test_apply_forecast_method_blad_zostawia_dzisiejsza(monkeypatch, caplog):
+    from types import SimpleNamespace
+
+    base = SimpleNamespace(next_invoice={'kwh': 1.0})
+    result, report = main_module._apply_forecast_method(
+        base, {}, lambda: (_ for _ in ()).throw(RuntimeError('x')), [], date(2026, 11, 10), None)
+    assert result is base and report is None
+    assert 'Wybór metody' in caplog.text
+
+
+def test_forecast_days_cache_i_ostatnie_dobre(monkeypatch):
+    from pv_roi_tracker import live_reader
+
+    calls = []
+
+    def hourly(start):
+        calls.append(start)
+        return {'2026-11-01T03': (0.0, 1.0)} if len(calls) == 1 else {}
+
+    monkeypatch.setattr(live_reader, 'get_hourly_energy', hourly)
+    monkeypatch.setattr(main_module, '_forecast_days_cache', {})
+    first = main_module._forecast_days(date(2026, 11, 10))
+    assert main_module._forecast_days(date(2026, 11, 10)) == first and len(calls) == 1
+    main_module._forecast_days_cache['at'] -= 10_000
+    assert main_module._forecast_days(date(2026, 11, 10)) == first and len(calls) == 2

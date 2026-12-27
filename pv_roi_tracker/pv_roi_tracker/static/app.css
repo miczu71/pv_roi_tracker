@@ -49,14 +49,37 @@ main { max-width: 1600px; margin: 0 auto; padding: 18px 16px; }
 .card-btn .lbl::after { content: ' \25BE'; }
 .card-btn[aria-expanded="true"] .lbl::after { content: ' \25B4'; }
 .card-btn:focus-visible, .cards-more > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-.inv-calc { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px 24px; background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); padding: 14px 16px; }
+.inv-calc { grid-column: 1 / -1; background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); padding: 14px 16px; }
 .inv-calc[hidden] { display: none; }
-.inv-calc h4 { font-size: 12px; margin: 0 0 4px; }
-.inv-calc-row { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; padding: 2px 0; }
-.inv-calc-row > span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.inv-calc-row.sum { font-weight: 700; }
-.inv-calc-row.total { font-weight: 700; font-size: 14px; }
+.inv-tbl { width: 100%; max-width: 760px; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; margin-bottom: 8px; }
+.inv-tbl th, .inv-tbl td { padding: 5px 4px; border-bottom: 1px solid var(--border); text-align: right; vertical-align: top; }
+.inv-tbl th:first-child { text-align: left; padding-left: 0; }
+.inv-tbl thead th { font-size: 11px; color: var(--muted); }
+.inv-tbl tbody th { font-weight: 500; }
+.inv-tbl small { display: block; font-size: 10px; font-weight: 400; color: var(--muted); }
+.inv-tbl tr.sub th { padding-left: 12px; color: var(--muted); }
+.inv-tbl tr[hidden] { display: none; }
+.inv-tbl tr.total th, .inv-tbl tr.total td { font-weight: 700; font-size: 14px; border-bottom: 0; }
+.inv-tbl-more { font: inherit; color: inherit; background: none; border: 0; padding: 0; min-height: 24px; cursor: pointer; text-align: left; }
+.inv-tbl-more::after { content: ' ▾'; color: var(--muted); }
+.inv-tbl-more[aria-expanded="true"]::after { content: ' ▴'; }
+.inv-tbl-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .inv-calc-note { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.card-link .lbl::after { content: ' \203A'; }
+.acc-tbl td small, .acc-tbl tr.acc-sub td { white-space: normal; }
+.acc-tbl tr.acc-sub td { text-align: left; font-weight: 400; }
+.acc-tbl button { min-height: 32px; }
+@media (max-width: 640px) {
+  .acc-tbl tbody td, .acc-tbl thead th { padding-left: 3px; padding-right: 3px; }
+  .acc-tbl thead th { letter-spacing: 0; }
+}
+.acc-detail { display: flex; flex-wrap: wrap; gap: 8px 32px; text-align: left; }
+.acc-detail h4, #accMethod h4 { font-size: 11px; color: var(--muted); margin: 4px 0; }
+.acc-detail ul { list-style: none; }
+.acc-list { font-size: 13px; padding-left: 18px; }
+.acc-list li { margin-bottom: 4px; }
+.acc-list small { display: block; font-size: 11px; color: var(--muted); }
+#accChartWrap[hidden] { display: none; }
 .cards-more { margin-bottom: 18px; }
 .cards-more > summary { cursor: pointer; font-size: 13px; font-weight: 600; padding: 6px 0; }
 .cards-more h3 { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; margin: 10px 0 6px; }

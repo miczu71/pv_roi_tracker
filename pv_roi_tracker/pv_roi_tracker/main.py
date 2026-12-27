@@ -11,7 +11,7 @@ Jobs:
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 import functools
 import logging
 import os
@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 # ── Config from env (set by run.sh via bashio) ────────────────────────────────
 
 HISTORIC_PATH          = Path(os.environ.get('HISTORIC_PATH', '/data/historic.json'))
+FORECAST_HISTORY_PATH  = Path(os.environ.get('FORECAST_HISTORY_PATH', '/data/forecast_history.json'))
 RCEM_HISTORY_PATH      = Path(os.environ.get('RCEM_HISTORY_PATH', '/data/rcem_history.json'))
 RCEM_CORRECTIONS_PATH  = Path(os.environ.get('RCEM_CORRECTIONS_PATH', '/data/rcem_corrections.json'))
 INVOICE_PATH           = Path(os.environ.get('INVOICE_PATH', '/data/invoices.json'))
@@ -249,22 +250,25 @@ def _format_heatpump_push_line(hp_month: dict) -> str:
     )
 
 
-def _notify_ha(title: str, message: str, target: str = 'family') -> None:
+def _notify_ha(title: str, message: str, target: str = 'family') -> bool:
+    """True, gdy HA przyjął powiadomienie."""
     import requests as _req
     token = os.environ.get('SUPERVISOR_TOKEN', '')
     if not token:
         logger.debug('SUPERVISOR_TOKEN not set — skipping HA notification')
-        return
+        return False
     try:
         _req.post(
             f'http://supervisor/core/api/services/notify/{target}',
             headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
             json={'title': title, 'message': message},
             timeout=15,
-        )
+        ).raise_for_status()
         logger.info('HA notification sent (%s): %s', target, message)
+        return True
     except Exception:
         logger.exception('HA notification failed')
+        return False
 
 
 def _send_payment_notes(notifications) -> int:
@@ -393,6 +397,15 @@ def _deposit_daily_export(today: date) -> Optional[dict]:
     return data
 
 
+def _issue_dates() -> Optional[dict]:
+    """{numer faktury: data wystawienia} z listy dokumentów eBOK."""
+    from . import invoice_feed
+    from .ebok_client import _parse_date
+    issued = {d.signature: _parse_date(d.issued_on)
+              for d in invoice_feed.load_documents(EBOK_DOCUMENTS_PATH)}
+    return {sig: day for sig, day in issued.items() if day} or None
+
+
 def _deposit_sim_inputs(records: list, today: date, estimate=None) -> dict:
     """Wejścia symulacji Taurona dla deposit.calculate(). Każda część liczona osobno:
     błąd jednej daje None (i warning), reszta idzie dalej."""
@@ -412,11 +425,7 @@ def _deposit_sim_inputs(records: list, today: date, estimate=None) -> dict:
                           for r in records if r.feedin_price_pln_kwh is not None}
 
     try:
-        from . import invoice_feed
-        from .ebok_client import _parse_date
-        issued = {d.signature: _parse_date(d.issued_on)
-                  for d in invoice_feed.load_documents(EBOK_DOCUMENTS_PATH)}
-        issue_dates = {sig: day for sig, day in issued.items() if day} or None
+        issue_dates = _issue_dates()
         if issue_dates is None:
             logger.warning('Depozyt: brak dat wystawienia z eBOK — przyjmuję koniec okresu + 10 dni')
     except Exception:
@@ -431,8 +440,10 @@ def _deposit_sim_inputs(records: list, today: date, estimate=None) -> dict:
             'daily_export': daily_export, 'price_by_month': price_by_month}
 
 
-def _attach_invoice_forecast(deposit_result, records: list, module_now) -> None:
-    """Dokłada do `next_invoice` prognozę kwoty do zapłaty; błąd daje pola None."""
+def _attach_invoice_forecast(deposit_result, records: list, module_now,
+                             invoices: Optional[dict] = None) -> None:
+    """Dokłada do `next_invoice` prognozę kwoty do zapłaty i faktury sprzed roku;
+    błąd daje pola None."""
     next_invoice = deposit_result.next_invoice if deposit_result else None
     if not next_invoice:
         return
@@ -440,12 +451,127 @@ def _attach_invoice_forecast(deposit_result, records: list, module_now) -> None:
                             'distribution_items', 'fixed_items'))
     try:
         from . import invoice_forecast
-        basis = next((r for r in records
-                      if f'{r.year}-{r.month:02d}' == next_invoice.get('basis_ym')), None)
+        basis = invoice_forecast.basis_record(records, next_invoice)
         fields.update(invoice_forecast.forecast_amount(next_invoice, basis, module_now()))
     except Exception:
         logger.exception('Prognoza faktury nie powiodła się')
     next_invoice.update(fields)
+    if invoices is None:
+        return
+    next_invoice['year_ago'] = None
+    try:
+        from . import invoice_forecast
+        next_invoice['year_ago'] = invoice_forecast.year_ago(
+            invoices, next_invoice.get('billing_ym'), module_now().vat)
+    except Exception:
+        logger.exception('Faktury sprzed roku nie dały się zestawić')
+
+
+_forecast_days_cache: dict = {}
+_FORECAST_DAYS_TTL_S = 3600
+_forecast_notify_lock = threading.Lock()
+
+
+def _forecast_days(today: date) -> dict:
+    """Godzinowy licznik po dniach, z cache na 1 h; po błędzie zostaje ostatni dobry."""
+    from . import forecast_methods, live_reader
+
+    cache = _forecast_days_cache
+    if cache.get('day') == today and time.monotonic() - cache['at'] < _FORECAST_DAYS_TTL_S:
+        return cache['data']
+    hourly = live_reader.get_hourly_energy('2025-01-01T00:00:00+00:00')
+    if not hourly:
+        logger.warning('Prognoza faktury: brak godzinowych statystyk z HA')
+        return cache.get('data') or {}
+    cache.update(day=today, at=time.monotonic(), data=forecast_methods.daily_totals(hourly))
+    return cache['data']
+
+
+def _apply_forecast_method(deposit_result, invoices: dict, module_now, records: list,
+                           today: date, recalculate) -> tuple:
+    """(wynik depozytu z wybraną metodą prognozy, raport metod). Błąd zostawia dzisiejsze
+    tempo i cenę z faktury."""
+    try:
+        from . import forecast_history, forecast_methods, invoice_forecast
+        module = module_now()
+        days = _forecast_days(today)
+        _record_job('forecast_methods', bool(days), '' if days else 'brak godzinowych statystyk z HA')
+        report = forecast_methods.evaluate(
+            invoices, days, module, forecast_history.load_mode(FORECAST_HISTORY_PATH))
+        next_invoice = deposit_result.next_invoice if deposit_result else None
+        if not next_invoice:
+            return deposit_result, report
+        basis = invoice_forecast.basis_record(records, next_invoice)
+        kwargs, meta = forecast_methods.overrides(
+            next_invoice, today, report, days, invoices, module, basis,
+            today_left=(24 - datetime.now().hour) / 24 if today == date.today() else 0.0)
+        if kwargs:
+            changed = recalculate(**kwargs)
+            if not changed.next_invoice:
+                return deposit_result, report
+            deposit_result = changed
+        deposit_result.next_invoice.update(meta)
+        return deposit_result, report
+    except Exception:
+        logger.exception('Wybór metody prognozy nie powiódł się')
+        _record_job('forecast_methods', False, 'wybór metody prognozy nie powiódł się')
+        return deposit_result, None
+
+
+def _update_forecast_history(deposit_result, invoices: dict, module_now,
+                             issue_dates: Optional[dict], today: date,
+                             methods: Optional[dict] = None) -> None:
+    """Zapisuje dzisiejszą prognozę faktury i odświeża ocenę poprzednich. Miesiąc z wystawioną
+    fakturą jest zamrożony."""
+    try:
+        from . import forecast_history, forecast_score, invoice_forecast, web
+        vat = module_now().vat
+        item = forecast_history.entry(
+            deposit_result.next_invoice if deposit_result else None, today)
+        if item and invoice_forecast.month_actual(invoices, item['billing_ym'], vat) is None:
+            forecast_history.record(FORECAST_HISTORY_PATH, item)
+        scored = forecast_score.score(
+            forecast_history.load(FORECAST_HISTORY_PATH), invoices, vat, issue_dates)
+        web.update_forecast_score({**scored, 'methods': methods})
+        # przełącznik metody odpala odczyt równolegle z pętlą: sprawdzenie i wysyłka razem
+        with _forecast_notify_lock:
+            sent = forecast_history.notified(FORECAST_HISTORY_PATH)
+            for ym, message in forecast_score.notifications(scored['months'], sent):
+                # po błędzie wysyłki miesiąc zostaje na następny odczyt
+                if _notify_ha('PV ROI Tracker — prognoza', message, target='kacper'):
+                    forecast_history.mark_notified(FORECAST_HISTORY_PATH, ym)
+        _record_job('forecast_score', True)
+    except Exception:
+        logger.exception('Zapis i ocena prognoz nie powiodły się')
+        _record_job('forecast_score', False, 'zapis lub ocena prognoz faktury nie powiodły się')
+
+
+def _run_forecast_backfill(module_now, today: date) -> None:
+    """Jednorazowe odtworzenie prognoz przeszłych miesięcy. Błąd nie oznacza pracy jako
+    zrobionej — następny start spróbuje znowu."""
+    try:
+        from . import forecast_backfill, forecast_history, historic_store, invoice_store, live_reader
+        if forecast_history.backfill_version(FORECAST_HISTORY_PATH) == forecast_backfill.VERSION:
+            return
+        # od stycznia 2025: zapas przed pierwszym odtwarzanym miesiącem
+        hourly = live_reader.get_hourly_energy('2025-01-01T00:00:00+00:00')
+        if not hourly:
+            logger.warning('Odtwarzanie prognoz: brak godzinowych statystyk — ponowię po restarcie')
+            _record_job('forecast_backfill', False, 'brak godzinowych statystyk z HA')
+            return
+        entries, skipped, errors = forecast_backfill.reconstruct(
+            historic_store.load(HISTORIC_PATH), invoice_store.load(INVOICE_PATH), hourly,
+            module_now(), _issue_dates(), today)
+        forecast_history.add_reconstructed(
+            FORECAST_HISTORY_PATH, entries,
+            None if errors else {'version': forecast_backfill.VERSION, 'skipped': skipped})
+        logger.info('Odtwarzanie prognoz: %d wpisów, miesiące bez prognozy: %s, dni z błędem: %d',
+                    len(entries), skipped or 'brak', errors)
+        _record_job('forecast_backfill', not errors,
+                    f'{errors} dni nie dało się policzyć' if errors else '')
+    except Exception:
+        logger.exception('Odtwarzanie prognoz nie powiodło się')
+        _record_job('forecast_backfill', False, 'odtworzenie przeszłych prognoz nie powiodło się')
 
 
 def _deposit_sensor_values(deposit_result, current_accrual_est: Optional[float]) -> dict:
@@ -574,7 +700,7 @@ def _backup_data() -> None:
                     INVOICE_PATH, INVOICE_LAYOUTS_PATH, RCE_HOURLY_CACHE_PATH,
                     TARIFF_CONFIG_PATH, TARIFF_OVERRIDES_PATH, BATTERY_CONFIG_PATH, BATTERY_HOURS_PATH,
                     TARIFF_SIM_PATH, TARIFF_SETTINGS_PATH, TARIFF_PRICE_CACHE_PATH,
-                    TARIFF_GUARD_PATH, EBOK_STATE_PATH]:
+                    TARIFF_GUARD_PATH, EBOK_STATE_PATH, FORECAST_HISTORY_PATH]:
             if src.exists():
                 shutil.copy2(src, BACKUP_SHARE / src.name)
         logger.info('Data backed up to %s', BACKUP_SHARE)
@@ -686,6 +812,13 @@ def main() -> None:
         return record
 
     _web.set_reread_month_callback(_reread_month)
+
+    def _set_forecast_method(mode: str) -> None:
+        from . import forecast_history
+        forecast_history.set_mode(FORECAST_HISTORY_PATH, mode)
+        poll_and_publish()
+
+    _web.set_forecast_method_callback(_set_forecast_method)
 
     def _scan_and_heal_all_months() -> tuple[list, list]:
         """Przeleć każdy miesiąc od pierwszego z danymi do poprzedniego
@@ -1430,11 +1563,8 @@ def main() -> None:
                 msgs, new_notified = _tic.pending_notifications(payload.get('invoice_check') or {}, notified)
                 send_failed = False
                 for msg in msgs:
-                    try:
-                        _notify_ha('PV ROI Tracker — taryfa', msg, target='kacper')
-                    except Exception:
+                    if not _notify_ha('PV ROI Tracker — taryfa', msg, target='kacper'):
                         send_failed = True
-                        logger.exception('Powiadomienie o fakturze taryf nie zostało wysłane')
                 if new_notified != notified and not send_failed:     # po błędzie wysyłki ponów w następnym przebiegu
                     _tic.save_notified(new_notified, TARIFF_INVOICE_NOTIFIED_PATH)
             except Exception:
@@ -1736,6 +1866,7 @@ def main() -> None:
             deposit_result = None
             deposit_refund_delta_annual = None
             deposit_accrual_est = None
+            _sim_inputs: dict = {}
             try:
                 from . import deposit as _deposit
                 _invoices_effective = invoice_store.effective_by_month(invoice_store.load(INVOICE_PATH))
@@ -1759,7 +1890,15 @@ def main() -> None:
                 logger.exception('Deposit ledger failed — continuing')
                 _record_job('deposit', False, 'ledger depozytu nie powiódł się')
 
-            _attach_invoice_forecast(deposit_result, all_records, _tariff_module_now)
+            _invoices_raw = invoice_store.load(INVOICE_PATH)
+            deposit_result, _forecast_report = _apply_forecast_method(
+                deposit_result, _invoices_raw, _tariff_module_now, all_records, _now,
+                lambda **kw: _deposit.calculate(
+                    all_records, _invoices_effective, refund_cap=DEPOSIT_REFUND_PCT,
+                    **_sim_inputs, **kw))
+            _attach_invoice_forecast(deposit_result, all_records, _tariff_module_now, _invoices_raw)
+            _update_forecast_history(deposit_result, _invoices_raw, _tariff_module_now,
+                                     _sim_inputs.get('issue_dates'), _now, _forecast_report)
 
             # Computed once and reused below for the tariff comparison too —
             # both happen in this same poll cycle against the same invoice data.
@@ -2295,6 +2434,10 @@ def main() -> None:
 
     poll_and_publish()   # initial poll with up-to-date RCEm history
     _export_invoice_feed()   # po naprawach startowych (_retry_stubs dopisuje okres, kwotę i PDF)
+
+    # Po pierwszym odczycie: odtworzenie przeszłych prognoz (raz), w tle
+    _threading.Thread(target=_run_forecast_backfill, args=(_tariff_module_now, date.today()),
+                      daemon=True, name='forecast-backfill').start()
 
     # Pierwszy przebieg symulacji magazynu w tle (backfill LTS może potrwać ~30 s)
     _threading.Thread(target=battery_job, daemon=True, name='battery-sim-boot').start()

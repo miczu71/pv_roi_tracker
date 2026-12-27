@@ -6,6 +6,7 @@ let _billChart = null, _co2Chart = null, _rateTrendChart = null;
 let _batMonthlyChart = null, _batCumChart = null, _batCfgLoaded = false;
 let _hpMonthlyChart = null;
 let _forecastChart = null;
+let _accChart = null;
 let _lastRecords = [], _lastInvoices = [], _lastRceMonths = [], _lastRateTrend = null, _lastSummary = null;
 let _yoyChart = null, _yoyMethod = 'estimate', _lastYoy = null;
 let _depSimChart = null;
@@ -60,13 +61,14 @@ const ROUTES = {
   taryfy: { label: 'Taryfy i energia', tabs: [
     ['symulacja',  'tsim',     '<svg class="tsim-ico" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2 13V3m0 10h12M5 10l3-3 2 2 4-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg> Symulacja taryf'],
     ['faktury',    'invoices', '&#128196; Faktury'],
+    ['trafnosc',   'accuracy', '&#127919; Trafność prognoz'],
     ['taryfa',     'taryfa',   '&#128209; Taryfa'],
   ] },
   ustawienia: { label: 'Ustawienia', tabs: [] },
 };
 const _SECTION_NAV = ['pv', 'taryfy'];   // przyciski w nagłówku (ustawienia = ⚙)
 const _ALL_PANELS = ['hist','pred','years','charts','rce','battery','forecast','heatpump',
-                     'tsim','invoices','taryfa','settings'];
+                     'tsim','invoices','taryfa','accuracy','settings'];
 let _routeReady = false, _appliedHash = null;
 
 function _parseHash() {
@@ -134,6 +136,7 @@ function applyRoute() {
   if (name === 'invoices' && _costBreakdownChart) _costBreakdownChart.resize();
   if (name === 'invoices' && _rateTrendChart) _rateTrendChart.resize();
   if (name === 'forecast' && _forecastChart) _forecastChart.resize();
+  if (name === 'accuracy' && _accChart) _accChart.resize();
   if (name === 'taryfa') loadTaryfaTab();
   if (name === 'tsim') { loadTsimTab(); [_tsimChart, _tsimPriceChart, _tsimZoneCostChart, _tsimDiffChart].forEach(c => c && c.resize()); }
   // Ustawienia: pola tsim* wypełnia loadTsimTab (idempotentne); pola bat*/invLayoutsPanel/
@@ -186,47 +189,113 @@ function _invoiceCards(dep) {
 }
 
 // Rozpiska prognozy faktury krok po kroku.
+const _KWH_NOTES = {
+  tempo: 'przeliczone na cały miesiąc z tego tempa',
+  shape: 'resztę miesiąca wzięto z tych samych dni sprzed roku, w skali ostatnich 30 dni',
+  week: 'resztę miesiąca policzono z tempa ostatnich 7 dni',
+};
+const _PRICE_NOTES = {
+  tariff: 'z cennika na ten miesiąc, z akcyzą i opłatą handlową',
+  avg3: 'średnia z 3 ostatnich faktur, z opłatą handlową',
+};
+const _invRows = new Set();   // rozwinięte wiersze tabeli faktury — przetrwają odświeżenie
+
+function _showRows(buttonId, rows, open) {
+  document.getElementById(buttonId).setAttribute('aria-expanded', open);
+  rows.forEach(tr => { tr.hidden = !open; });
+}
+
+function toggleInvoiceRow(key) {
+  const open = !_invRows.has(key);
+  if (open) _invRows.add(key); else _invRows.delete(key);
+  _showRows('invRow-' + key, document.querySelectorAll('#invCalc tr[data-sub="' + key + '"]'), open);
+}
+
+// Tabela: pozycja | prognoza | ta sama faktura rok wcześniej | różnica
 function _invoiceDetail(ni) {
   if (!ni) return '<div class="inv-calc-note">Brak danych o następnej fakturze.</div>';
-  const row = (l, v, cls) => '<div class="inv-calc-row' + (cls ? ' ' + cls : '') + '"><span>' + l + '</span><span>' + v + '</span></div>';
-  const step = (title, body) => '<section><h4>' + title + '</h4>' + body + '</section>';
-  const missing = t => '<div class="inv-calc-note">Brak: ' + t + '.</div>';
+  const ya = ni.year_ago || {};
+  const neg = v => v == null ? null : -v;
+  const money = v => v == null ? '—' : (v < 0 ? '−' : '') + pln(Math.abs(v), 2);
+  const delta = (now, then, fmt, minBase) => {
+    if (now == null || then == null) return '—';
+    const d = now - then;
+    const pct = Math.abs(then) >= minBase ? ' <small>' + (d > 0 ? '+' : d < 0 ? '−' : '') +
+      Math.round(Math.abs(d / then) * 100) + '%</small>' : '';
+    return (d > 0 ? '+' : d < 0 ? '−' : '') + fmt(Math.abs(d)) + pct;
+  };
+  const cells = (label, now, then, diff) => '<th scope="row">' + label + '</th><td>' + now + '</td><td>' + then + '</td><td>' + diff + '</td>';
+  const line = (label, now, then, fmt, minBase, cls) => '<tr' + (cls ? ' class="' + cls + '"' : '') + '>' +
+    cells(label, fmt(now), fmt(then), delta(now, then, fmt, minBase)) + '</tr>';
+  const money2 = (label, now, then, cls) => line(label, now, then, money, 20, cls);
+  // wiersz z pozycjami pod spodem (strefy, opłaty)
+  const group = (key, label, now, then, items, thenItems, idKey, name) => {
+    const prev = {};
+    (thenItems || []).forEach(i => { prev[i[idKey]] = i.amount; });
+    const ids = (items || []).map(i => i[idKey]);
+    (thenItems || []).forEach(i => { if (!ids.includes(i[idKey])) ids.push(i[idKey]); });
+    const cur = {};
+    (items || []).forEach(i => { cur[i[idKey]] = i; });
+    const open = _invRows.has(key);
+    const head = !ids.length ? label :
+      '<button type="button" class="inv-tbl-more" id="invRow-' + key + '" aria-expanded="' + open +
+      '" onclick="toggleInvoiceRow(\'' + key + '\')">' + label + '</button>';
+    return '<tr>' + cells(head, money(now), money(then), delta(now, then, money, 20)) + '</tr>' +
+      ids.map(id => {
+        const i = cur[id], then_ = prev[id] == null ? null : prev[id];
+        const detail = i && i.rate != null ? '<small>' + kwh(i.kwh) + ' × ' + price(i.rate) + '</small>' : '';
+        return '<tr class="sub" data-sub="' + key + '"' + (open ? '' : ' hidden') + '>' +
+          cells(_esc(name(id)) + detail, money(i ? i.amount : null), money(then_),
+            delta(i ? i.amount : null, then_, money, 20)) + '</tr>';
+      }).join('');
+  };
 
-  let use;
-  if (ni.kwh == null) use = missing('zużycia z licznika');
-  else if (ni.days == null) use = row('pobrane w miesiącu (zamknięty)', kwh(ni.kwh), 'sum');
-  else use = row('pobrane ' + (ni.basis_ym === ni.billing_ym ? 'dotąd' : 'w ' + _esc(ni.basis_ym) + ' (tempo)') +
-      ' (' + ni.days + ' z ' + ni.days_in_month + ' dni)', kwh(ni.kwh_to_date)) +
-    row('przeliczone na cały miesiąc', kwh(ni.kwh), 'sum');
+  const kwhFmt = v => v == null ? '—' : kwh(v);
+  const priceFmt = v => v == null ? '—' : price(v);
+  const otherRow = ya.other != null && Math.abs(ya.other) > 1
+    ? '<tr>' + cells('Pozostałe na fakturze', '—', money(ya.other), '—') + '</tr>' : '';
+  const head = ya.ym
+    ? _esc(ya.ym) + ' <small>' + _esc(ya.tariff) + (ya.invoices > 1 ? ', ' + ya.invoices + ' faktury' : '') + '</small>'
+    : 'rok wstecz <small>brak faktury</small>';
 
-  const energy = ni.energy_cost_proj == null
-    ? missing(ni.price_per_kwh == null ? 'ceny energii z ostatniej faktury' : 'zużycia')
-    : row(kwh(ni.kwh) + ' × ' + price(ni.price_per_kwh), pln(ni.energy_cost_proj, 2), 'sum') +
-      '<div class="inv-calc-note">cena brutto z faktury ' + _esc(ni.price_invoice || '—') + ', z opłatą handlową</div>';
+  // inna taryfa rok wcześniej = inne strefy: zostaje samo porównanie sum
+  const zones = (ni.distribution_items || []).map(i => i.zone);
+  const thenZones = (ya.distribution_items || []).every(i => zones.includes(i.zone)) ? ya.distribution_items : null;
 
-  const dist = !ni.distribution_items
-    ? missing(ni.kwh == null ? 'zużycia z licznika' : 'stawek albo podziału zużycia na strefy')
-    : ni.distribution_items.map(i =>
-        row(_esc(tfxZone(i.zone)) + ': ' + kwh(i.kwh) + ' × ' + price(i.rate), pln(i.amount, 2))).join('') +
-      row('razem', pln(ni.distribution_proj, 2), 'sum');
+  const table = '<table class="inv-tbl"><thead><tr><th scope="col">Pozycja</th><th scope="col">Prognoza</th>' +
+    '<th scope="col">' + head + '</th><th scope="col">Różnica</th></tr></thead><tbody>' +
+    line('Zużycie', ni.kwh, ya.kwh, kwhFmt, 1) +
+    line('Cena energii', ni.price_per_kwh, ya.price_per_kwh, priceFmt, 0.01) +
+    money2('Energia', ni.energy_cost_proj, ya.energy) +
+    group('dist', 'Dystrybucja zmienna', ni.distribution_proj, ya.distribution,
+      ni.distribution_items, thenZones, 'zone', tfxZone) +
+    group('fixed', 'Opłaty stałe', ni.fixed_proj, ya.fixed, ni.fixed_items, ya.fixed_items, 'name', tfxCompLabel) +
+    money2('Depozyt', neg(ni.used), neg(ya.deposit_used)) +
+    otherRow +
+    money2('Do zapłaty', ni.amount_due_proj, ya.amount_due, 'total') +
+    '</tbody></table>';
 
-  const fixed = !ni.fixed_items
-    ? missing('stawek opłat stałych')
-    : ni.fixed_items.map(i => row(_esc(tfxCompLabel(i.name)), pln(i.amount, 2))).join('') +
-      row('razem', pln(ni.fixed_proj, 2), 'sum');
+  const notes = [];
+  if (ni.kwh == null) notes.push('Brak zużycia z licznika.');
+  else if (ni.days == null) notes.push('Zużycie: cały zamknięty miesiąc z licznika.');
+  else notes.push('Zużycie: ' + kwh(ni.kwh_to_date) + ' pobrane ' +
+    (ni.basis_ym === ni.billing_ym ? 'dotąd' : 'w ' + _esc(ni.basis_ym)) +
+    ' (' + ni.days + ' z ' + ni.days_in_month + ' dni), ' +
+    (_KWH_NOTES[(ni.methods || {}).kwh] || _KWH_NOTES.tempo) + '.');
+  const priceNote = _PRICE_NOTES[(ni.methods || {}).price];
+  notes.push(ni.price_per_kwh == null ? 'Brak ceny energii z ostatniej faktury.'
+    : 'Cena energii: ' + (priceNote || 'brutto z faktury ' + _esc(ni.price_invoice || '—') + ', z opłatą handlową') + '.');
+  const missing = (ni.method_fallback || []).map(k => k === 'kwh' ? 'zużycia' : 'ceny');
+  if (missing.length) notes.push('Brak danych dla metody ' + missing.join(' i ') +
+    ' wybranej z oceny prognoz, użyta dotychczasowa.');
+  if (ni.kwh != null && !ni.distribution_items) notes.push('Brak stawek albo podziału zużycia na strefy.');
+  if (!ni.fixed_items) notes.push('Brak stawek opłat stałych.');
+  if (ni.available == null) notes.push('Brak zasilenia depozytu albo salda z ostatniej faktury.');
+  else notes.push('Depozyt: dostępne ' + pln(ni.available, 2) + ', po tej fakturze zostanie ' + pln(ni.after, 2) +
+    (ni.estimated ? ' (zasilenie jeszcze niezamknięte)' : '') + '.');
+  notes.push('Spodziewana data faktury: ' + _esc(ni.expected_issue || '—') + '. Możliwa różnica 1 gr z zaokrągleń.');
 
-  const depo = (ni.available == null ? missing('zasilenia depozytu albo salda z ostatniej faktury') : '') + row('dostępne', pln(ni.available, 2)) +
-    row('zużyte na tę fakturę', ni.used == null ? '—' : '−' + pln(ni.used, 2), 'sum') +
-    row('zostanie', pln(ni.after, 2));
-
-  const total = row('energia + dystrybucja + opłaty stałe − depozyt', pln(ni.amount_due_proj, 2), 'total') +
-    '<div class="inv-calc-note">Spodziewana data: ' + _esc(ni.expected_issue || '—') + '. Szacunek: cena energii z ostatniej faktury' +
-    (ni.days == null ? '' : ', zużycie z dotychczasowego tempa') +
-    (ni.estimated ? ', zasilenie depozytu jeszcze niezamknięte' : '') +
-    '. Kwoty liczone z niezaokrąglonych wartości, możliwa różnica 1 gr.</div>';
-
-  return step('1. Zużycie', use) + step('2. Energia', energy) + step('3. Dystrybucja', dist) +
-    step('4. Opłaty stałe', fixed) + step('5. Depozyt', depo) + step('6. Do zapłaty', total);
+  return table + notes.map(t => '<div class="inv-calc-note">' + t + '</div>').join('');
 }
 
 function toggleInvoiceCalc() {
@@ -238,6 +307,7 @@ function toggleInvoiceCalc() {
 function _cardHtml(c) {
   const inner = '<div class="lbl">' + c.lbl + '</div><div class="val">' + c.val + '</div>' +
     (c.sub ? '<div class="sub">' + c.sub + '</div>' : '');
+  if (c.tab) return '<button type="button" class="card card-btn card-link" onclick="showTab(\'' + c.tab + '\')">' + inner + '</button>';
   if (c.id !== 'invTile') return '<div class="card ' + (c.cls || '') + '">' + inner + '</div>';
   return '<button type="button" id="invTile" class="card card-btn" aria-expanded="' + _invOpen +
     '" aria-controls="invCalc" onclick="toggleInvoiceCalc()">' + inner + '</button>';
@@ -252,21 +322,22 @@ function _initCardsMore() {
 }
 _initCardsMore();
 
-function renderCards(s, dep) {
+function renderCards(s, dep, fs) {
   const roi = s.roi_pct;
   const bat = s.battery_arbitrage_savings || 0;
   const batCls = bat > 0 ? 'c-green' : '';
   const cards = [
     ..._invoiceCards(dep),
-    { top: 5, lbl: 'ROI',               val: pct(roi),                    cls: roi >= 100 ? 'c-green' : 'c-blue' },
+    _accuracyCard(fs),
+    { top: 6, lbl: 'ROI',               val: pct(roi),                    cls: roi >= 100 ? 'c-green' : 'c-blue' },
     { g: 'fin', lbl: 'Laczny zwrot',      val: pln(s.total_return),         sub: 'subsydium ' + pln(s.subsidy) + ' + oszcz. ' + pln(s.total_savings) },
-    { top: 4, lbl: 'Oszczednosci',      val: pln(s.total_savings),        sub: 'autokons. ' + pln(s.self_consumption_savings) + ' / sprzedaz ' + pln(s.feedin_revenue) + (bat !== 0 ? ' / efekt baterii ' + pln(bat) : '') },
-    { top: 6, lbl: 'Pozostalo',         val: pln(s.remaining_to_recover), sub: 'inwestycja brutto ' + pln(s.gross_investment) },
+    { top: 5, lbl: 'Oszczednosci',      val: pln(s.total_savings),        sub: 'autokons. ' + pln(s.self_consumption_savings) + ' / sprzedaz ' + pln(s.feedin_revenue) + (bat !== 0 ? ' / efekt baterii ' + pln(bat) : '') },
+    { top: 7, lbl: 'Pozostalo',         val: pln(s.remaining_to_recover), sub: 'inwestycja brutto ' + pln(s.gross_investment) },
     { g: 'mies', lbl: 'Srednia mies.',     val: pln(s.monthly_avg_savings),  sub: 'ost. ' + s.avg_window + ' mies.' },
-    { top: 7, lbl: 'Splata', val: s.payback_date || '—', sub: (s.years_to_payback != null ? 'za ' + num(s.years_to_payback, 1) + ' lat' : '') + (s.payback_date_p10 && s.payback_date_p90 ? '  •  P10: ' + s.payback_date_p10.slice(0,7) + '  P90: ' + s.payback_date_p90.slice(0,7) : '') },
+    { top: 8, lbl: 'Splata', val: s.payback_date || '—', sub: (s.years_to_payback != null ? 'za ' + num(s.years_to_payback, 1) + ' lat' : '') + (s.payback_date_p10 && s.payback_date_p90 ? '  •  P10: ' + s.payback_date_p10.slice(0,7) + '  P90: ' + s.payback_date_p90.slice(0,7) : '') },
     { g: 'en', lbl: 'Produkcja lacznie', val: kwh(s.total_produced_kwh),   sub: 'uzysk ' + num(s.specific_yield, 0) + ' kWh/kWp' },
     bat !== 0 ? { g: 'bill', lbl: 'Efekt baterii', val: pln(bat, 2), sub: 'różnica cen ładowania i rozładowania; ujemny nie oznacza, że bateria przynosi stratę', cls: batCls } : null,
-    s.battery_benefit != null ? { top: 8, lbl: 'Korzyść z baterii', val: pln(s.battery_benefit, 2), sub: 'wobec sprzedaży nadwyżki (' + s.battery_benefit_months + ' mies.' + (s.battery_benefit_12m != null ? '; ost. 12 z danymi: ' + pln(s.battery_benefit_12m) : '') + '), poza sumą ROI', cls: s.battery_benefit > 0 ? 'c-green' : '' } : null,
+    s.battery_benefit != null ? { top: 9, lbl: 'Korzyść z baterii', val: pln(s.battery_benefit, 2), sub: 'wobec sprzedaży nadwyżki (' + s.battery_benefit_months + ' mies.' + (s.battery_benefit_12m != null ? '; ost. 12 z danymi: ' + pln(s.battery_benefit_12m) : '') + '), poza sumą ROI', cls: s.battery_benefit > 0 ? 'c-green' : '' } : null,
     bat !== 0 && s.total_savings > 0 ? { g: 'bill', lbl: 'Udział baterii', val: pct(bat / s.total_savings * 100), sub: 'bateria w łącznych oszczędnościach', cls: batCls } : null,
     s.best_month  ? { g: 'mies', lbl: 'Najlepszy miesiac',  val: pln(s.best_month.savings),  sub: s.best_month.label,  cls: 'c-green' } : null,
     s.worst_month ? { g: 'mies', lbl: 'Najslabszy miesiac', val: pln(s.worst_month.savings), sub: s.worst_month.label } : null,
@@ -297,7 +368,7 @@ function renderCards(s, dep) {
         + (pace ? '  •  ' + pace : '')
         + (mp.pace_vs_avg_pct != null ? '  •  ' + pct(mp.pace_vs_avg_pct) + ' sr.' : '');
       const cls = mp.pace_vs_avg_pct != null && mp.pace_vs_avg_pct >= 100 ? 'c-green' : '';
-      return { top: 3, lbl: 'Postep miesiaca', val: pln(mp.savings_so_far), sub, cls };
+      return { top: 4, lbl: 'Postep miesiaca', val: pln(mp.savings_so_far), sub, cls };
     })(),
   ].filter(Boolean);
 
@@ -315,6 +386,157 @@ function renderCards(s, dep) {
   }).join('');
 }
 
+
+/* -- Trafność prognoz faktury -- */
+const _ACC_PARTS = { consumption: 'zużycie', price: 'cena energii', distribution: 'stawki dystrybucji',
+  fixed: 'opłaty stałe', deposit: 'depozyt', other: 'reszta niewyjaśniona' };
+const _accRows = new Set();   // rozwinięte miesiące — przetrwają odświeżenie
+
+const _ymLabel = ym => new Date(ym + '-01T12:00:00').toLocaleDateString('pl-PL', { month: 'long', year: 'numeric' });
+// dodatnia różnica = prognoza za wysoka
+const _signed = v => v == null ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + pln(Math.abs(v), 2);
+const _accPct = v => v == null ? '—' : Math.round(v * 100) + '%';
+
+function _accuracyCard(fs) {
+  const m = fs && fs.months.find(x => x.diff != null);
+  const card = { top: 3, tab: 'accuracy', lbl: 'Prognoza a faktura', val: '—',
+    sub: fs ? 'pierwsza ocena po fakturze' : 'brak danych o ocenie' };
+  if (!m) return card;
+  card.val = m.accuracy != null ? _accPct(m.accuracy) : _signed(m.diff);
+  card.sub = _ymLabel(m.ym) + ': prognoza ' + pln(m.forecast.amount_due, 2) + ' • faktura ' +
+    pln(m.actual.amount_due, 2) + ' • różnica ' + _signed(m.diff) + (m.reconstructed ? ' • odtworzona' : '');
+  return card;
+}
+
+function toggleAccuracyRow(ym) {
+  const open = !_accRows.has(ym);
+  if (open) _accRows.add(ym); else _accRows.delete(ym);
+  _showRows('accRow-' + ym, [document.getElementById('accSub-' + ym)], open);
+}
+
+function _accMonthRows(m) {
+  const open = _accRows.has(m.ym);
+  const tags = [m.reconstructed ? 'odtworzona' : '',
+    m.late ? 'prognoza z ' + _esc(m.forecast_date) : '',
+    m.corrections ? 'były korekty (nie zmieniają oceny)' : ''].filter(Boolean).join(', ');
+  const main = '<tr><th scope="row"><button type="button" class="inv-tbl-more" id="accRow-' + m.ym +
+    '" aria-expanded="' + open + '" onclick="toggleAccuracyRow(\'' + m.ym + '\')">' + _esc(_ymLabel(m.ym)) +
+    '</button>' + (tags ? '<small>' + tags + '</small>' : '') + '</th>' +
+    '<td>' + pln(m.forecast ? m.forecast.amount_due : null, 2) + '</td>' +
+    '<td>' + pln(m.actual.amount_due, 2) + '</td>' +
+    '<td>' + _signed(m.diff) + (m.main_cause ? '<small>głównie: ' + _ACC_PARTS[m.main_cause] + '</small>' : '') + '</td>' +
+    '<td>' + _accPct(m.accuracy) + '</td></tr>';
+  const parts = m.parts
+    ? Object.keys(_ACC_PARTS).map(k => '<li>' + _ACC_PARTS[k] + ': <b>' + _signed(m.parts[k]) + '</b></li>').join('')
+    : '<li>Brak prognozy sprzed wystawienia faktury.</li>';
+  const days = m.checkpoints.map(c => '<li>dzień ' + c.day + ': ' + pln(c.forecast.amount_due, 2) +
+    ' (' + _signed(c.diff) + ')</li>').join('');
+  return main + '<tr class="acc-sub" id="accSub-' + m.ym + '"' + (open ? '' : ' hidden') + '><td colspan="5">' +
+    '<div class="acc-detail"><div><h4>Błąd składników</h4><ul>' + parts + '</ul></div>' +
+    (days ? '<div><h4>Wcześniejsze prognozy</h4><ul>' + days + '</ul></div>' : '') + '</div></td></tr>';
+}
+
+function _accMethodHtml(methods) {
+  if (!methods) return '<p class="tf-muted">Ocena metod jest teraz niedostępna.</p>';
+  const name = k => methods.names[k] || k;
+  const row = (label, slot, unit, digits) => {
+    const used = slot.errors[slot.selected], start = slot.errors[unit === 'kWh' ? 'tempo' : 'last_invoice'];
+    let why = !slot.months ? 'za mało danych do porównania' :
+      'średni błąd ' + (used == null ? '—' : fmt(used, digits, unit)) + ' z ' + slot.months + ' mies.' +
+      (used != null && start != null && used < start ? ' (dotychczasowa: ' + fmt(start, digits, unit) + ')' : '');
+    if (slot.since && slot.selected === slot.auto) why = 'od ' + _ymLabel(slot.since) + '; ' + why;
+    if (methods.mode === 'fixed' && slot.auto !== slot.selected) why += '; automat wybrałby: ' + name(slot.auto);
+    return '<li><b>' + label + ':</b> ' + name(slot.selected) + '<small>' + why + '</small></li>';
+  };
+  const where = h => h.slot === 'price' ? 'cena energii' : methods.bucket_labels[h.bucket].toLowerCase();
+  const history = methods.history.map(h => '<li>' + _ymLabel(h.ym) + ', ' + where(h) + ': ' + name(h.to) +
+    ' zamiast „' + name(h.from) + '” (błąd ' + fmt(h.error_from, h.slot === 'price' ? 2 : 0, '') + ' → ' +
+    fmt(h.error_to, h.slot === 'price' ? 2 : 0, h.slot === 'price' ? 'zł' : 'kWh') + ')</li>').join('');
+  const mode = (value, label) => '<button type="button" aria-pressed="' + (methods.mode === value) +
+    '" onclick="setForecastMode(\'' + value + '\')">' + label + '</button>';
+  return '<div class="tsim-seg" role="group" aria-label="Wybór metody">' +
+      mode('auto', 'Automatycznie') + mode('fixed', 'Zawsze po staremu') + '</div>' +
+    '<p class="tf-muted tf-gap" id="accModeMsg" aria-live="polite"></p>' +
+    '<ul class="acc-list">' +
+    Object.keys(methods.kwh).map(b => row('Zużycie, ' + methods.bucket_labels[b].toLowerCase(), methods.kwh[b], 'kWh', 0)).join('') +
+    row('Cena energii', methods.price, 'zł', 2) + '</ul>' +
+    (history ? '<h4>Zmiany metody (według obecnych danych)</h4><ul class="acc-list">' + history + '</ul>' : '');
+}
+
+async function setForecastMode(mode) {
+  const msg = document.getElementById('accModeMsg');
+  msg.textContent = 'Przeliczam…';
+  try {
+    await tfxGet('api/forecast_method', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }) });
+    await loadData();
+  } catch (e) {
+    msg.textContent = 'Nie udało się zmienić: ' + e.message;
+  }
+}
+
+function renderAccuracy(fs) {
+  const box = document.getElementById('accBody');
+  const months = (fs && fs.months) || [];
+  document.getElementById('accChartWrap').hidden = !months.some(m => m.forecast);
+  if (!months.length) {
+    box.innerHTML = '<p class="tf-muted">' + (fs
+      ? 'Nie ma jeszcze miesiąca z zapisaną prognozą i fakturą. Pierwsza ocena pojawi się po fakturze.'
+      : 'Brak danych o ocenie prognoz.') + '</p>';
+    if (_accChart) { _accChart.destroy(); _accChart = null; }
+  } else {
+    const s = fs.summary;
+    const lean = s.mean_diff == null ? '—' : Math.abs(s.mean_diff) < 1 ? 'bez skłonności'
+      : s.mean_diff > 0 ? 'zwykle zawyżają' : 'zwykle zaniżają';
+    const tile = (lbl, val, sub) => '<div class="card"><div class="lbl">' + lbl + '</div><div class="val">' + val +
+      '</div><div class="sub">' + sub + '</div></div>';
+    box.innerHTML = '<div class="cards">' +
+      tile('Średni błąd', pln(s.mean_abs_error, 2), 'z ' + s.count + ' ocenionych miesięcy') +
+      tile('Średnia trafność', _accPct(s.mean_accuracy), 'bez faktur poniżej 20 zł') +
+      tile('Kierunek', lean, 'średnio ' + _signed(s.mean_diff)) + '</div>' +
+      '<table class="inv-tbl acc-tbl"><thead><tr><th scope="col">Miesiąc</th><th scope="col">Prognoza</th>' +
+      '<th scope="col">Faktura</th><th scope="col">Różnica</th><th scope="col">Trafność</th></tr></thead><tbody>' +
+      months.map(_accMonthRows).join('') + '</tbody></table>' +
+      '<p class="inv-calc-note">Ocenia się prognozę z ostatniego dnia miesiąca. Zużycie jest wtedy prawie znane, ' +
+      'więc ta ocena sprawdza głównie ceny, opłaty i depozyt; sposób liczenia zużycia oceniany jest na dniach 5–25. ' +
+      'Prognozy „odtworzone” policzono później z danych znanych tamtego dnia.</p>';
+  }
+  const methods = fs && fs.methods;
+  const conclusions = (methods && methods.conclusions) || [];
+  document.getElementById('accNotes').innerHTML = conclusions.length
+    ? '<ul class="acc-list">' + conclusions.map(c => '<li>' + _esc(c) + '</li>').join('') + '</ul>'
+    : '<p class="tf-muted">Za mało danych na wnioski.</p>';
+  document.getElementById('accMethod').innerHTML = _accMethodHtml(methods);
+  _renderAccuracyChart(months);
+}
+
+function _renderAccuracyChart(months) {
+  const rows = months.filter(m => m.forecast).slice().reverse();
+  if (!rows.length) return;
+  if (_accChart) _accChart.destroy();
+  _accChart = new Chart(document.getElementById('accChart'), {
+    type: 'bar',
+    data: {
+      labels: rows.map(m => m.ym),
+      datasets: [
+        { label: 'Prognoza', data: rows.map(m => m.forecast.amount_due), backgroundColor: 'rgba(37,99,235,0.75)' },
+        { label: 'Faktura', data: rows.map(m => m.actual.amount_due), backgroundColor: 'rgba(22,163,74,0.75)' },
+      ],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } },
+        tooltip: { callbacks: { label: c => c.dataset.label + ': ' + pln(c.raw, 2) } },
+      },
+      scales: {
+        x: { ticks: { font: { size: 9 }, maxRotation: 45 } },
+        y: { beginAtZero: true, ticks: { callback: v => v + ' zl', font: { size: 10 } } },
+      },
+    },
+  });
+}
 
 /* -- Bar chart (monthly breakdown) -- */
 function renderBarChart(records) {
@@ -2633,7 +2855,8 @@ async function loadData() {
       ? d.summary.total_produced_kwh / d.summary.specific_yield
       : 6.72;
 
-    renderCards(d.summary, d.deposit);
+    renderCards(d.summary, d.deposit, d.forecast_score);
+    renderAccuracy(d.forecast_score);
     renderBarChart(d.records);
     renderRcemChart(d.records);
     renderAutarkiaChart(d.records);
