@@ -15,7 +15,8 @@
       "G": "https://www.tauron-dystrybucja.pl/o-spolce/komunikaty/2026/01/21-1",
       "H": "https://www.tauron.pl/-/media/Additional/smart/img/sh135-template-lp-g13s/pdf/tanie_godziny_jak_dziala_taryfa_g13s_12_2025.pdf",
       "I": "https://bip.ure.gov.pl/download/3/21400/TauronSprzedaz.pdf",
-      "J": "https://bip.ure.gov.pl/download/3/21397/TauronDystrybucja.pdf"
+      "J": "https://bip.ure.gov.pl/download/3/21397/TauronDystrybucja.pdf",
+      "K": "https://www.tauron.pl/-/media/Additional/smart/img/sh135-template-lp-g13s/pdf/tanie_godziny_jak_dziala_taryfa_g13s_10_2026.pdf"
     }
   },
   "zones": {
@@ -197,11 +198,11 @@
       "valid_from": "2027-01-01",
       "valid_to": "2027-12-31",
       "confirmed": true,
-      "note": "Taryfy 2027 zatwierdzone przez Prezesa URE 17.12.2026: sprzedaż (I, pkt 5.1–5.3), dystrybucja (J, pkt 2.2, 7.1–7.7). Ceny energii bez zmian względem 2026. Abonament 7,07 zł/mies. jest teraz w taryfie sprzedaży (pole subscription_dist bez zmiany nazwy). G13s: energia i opłata handlowa z 2026, brak cennika 2027.",
+      "note": "Taryfy 2027 zatwierdzone przez Prezesa URE 17.12.2026: sprzedaż (I, pkt 5.1–5.3), dystrybucja (J, pkt 2.2, 7.1–7.7). Ceny energii bez zmian względem 2026. Abonament 7,07 zł/mies. jest teraz w taryfie sprzedaży (pole subscription_dist bez zmiany nazwy). G13s: brak cennika 2027; ceny energii i opłata handlowa 29,50 zł brutto (23,9837 netto) z tabeli 10_2026 (K), bez dat obowiązywania.",
       "inherits": "2026-10-01",
       "override": {
-        "sources": ["I", "J"],
-        "tariff_notes": {"G13s": "cena energii i opłata handlowa z 2026, brak cennika 2027"},
+        "sources": ["I", "J", "K"],
+        "tariff_notes": {"G13s": "cena energii i opłata handlowa z tabeli Tauron 10.2026, brak cennika 2027"},
         "dist_var_net": {
           "G11": {"all": 0.2360},
           "G12": {"day": 0.2758, "night": 0.0524},
@@ -218,7 +219,7 @@
         "quality_net": 0.0358,
         "oze_net": 0.0064,
         "cogeneration_net": 0.00341,
-        "fixed_net": {"network_1ph": 8.98, "network_3ph": 13.20, "subscription_dist": 7.07}
+        "fixed_net": {"network_1ph": 8.98, "network_3ph": 13.20, "subscription_dist": 7.07, "sales_fee_by_tariff": {"G13s": 23.9837}}
       }
     }
   ],

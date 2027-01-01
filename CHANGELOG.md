@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.4.1 — 2027-01-01
+
+- G13s w 2027: opłata handlowa 29,50 zł brutto miesięcznie (wcześniej 23,49), według tabeli Tauron 10.2026. Ceny energii bez zmian.
+
 ## 1.4.0 — 2026-12-27
 
 - Wyliczenie faktury to tabela z porównaniem do faktur za ten sam miesiąc rok wcześniej.

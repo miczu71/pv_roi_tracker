@@ -622,4 +622,4 @@ def test_payload_tariff_notes_z_prawdziwego_katalogu(cat):
     p = tj.compute_payload({}, cat, TariffSettings(), {}, {}, {}, TODAY)
     assert p['tariff_notes'] == [{
         'tariff': 'G13s', 'from': '2027-01-01', 'to': '2027-12-31',
-        'note': 'cena energii i opłata handlowa z 2026, brak cennika 2027'}]
+        'note': 'cena energii i opłata handlowa z tabeli Tauron 10.2026, brak cennika 2027'}]

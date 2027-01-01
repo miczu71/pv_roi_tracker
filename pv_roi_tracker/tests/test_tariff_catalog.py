@@ -251,7 +251,7 @@ def test_g13_stawki_i_oplaty_stale_2027(cat):
         assert (r["energy"] + r["dist"] + r["fees"]) * 1.23 == pytest.approx(gross, abs=5e-5)
     f = fixed_monthly(p, TariffSettings(), "G13")
     assert sum(f.values()) * 1.23 == pytest.approx(54.51, abs=5e-3)
-    assert p["sources"] == ["I", "J"]
+    assert p["sources"] == ["I", "J", "K"]
 
 
 # ── G13s (E1: oferta „Tanie godziny”) ────────────────────────────────────────
@@ -389,6 +389,11 @@ def test_period_for_lista_korekt_z_datami():
 def test_g13s_2027_oznaczony_bez_zmiany_stawek(cat):
     old = period_for(cat, date(2026, 12, 31))
     new = period_for(cat, date(2027, 1, 1))
-    assert new['tariff_notes'] == {'G13s': 'cena energii i opłata handlowa z 2026, brak cennika 2027'}
+    assert new['tariff_notes'] == {'G13s': 'cena energii i opłata handlowa z tabeli Tauron 10.2026, brak cennika 2027'}
     assert 'tariff_notes' not in old
     assert new['energy_net']['G13s'] == old['energy_net']['G13s']
+
+
+def test_2027_oplata_handlowa_g13s():
+    p = tc.period_for(tc.load_catalog(), date(2027, 1, 1))
+    assert fixed_monthly(p, TariffSettings(), "G13s")["sales_fee"] * 1.23 == pytest.approx(29.50, abs=0.001)
